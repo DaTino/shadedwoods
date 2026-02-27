@@ -1,0 +1,49 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      # Override hostnames so backend talks to docker services, not localhost
+      DATABASE_URL: postgresql+asyncpg://postgres:postgres@db:5432/shaded_woods
+      REDIS_URL: redis://redis:6379/0
+      # Dev default; for production copy backend/.env.example to backend/.env and set SECRET_KEY, then add: env_file: [./backend/.env]
+      SECRET_KEY: dev-secret-change-in-production
+    ports:
+      - "8000:8000"
+    depends_on:
+      - db
+      - redis
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      # Vite dev server proxy targets backend service inside docker network
+      VITE_BACKEND_ORIGIN: http://backend:8000
+      VITE_BACKEND_WS_ORIGIN: ws://backend:8000
+    depends_on:
+      - backend
+
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: shaded_woods
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+volumes:
+  pgdata:
+
