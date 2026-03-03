@@ -10,7 +10,7 @@ from app.services.moderation_service import allow_message
 
 MAX_MESSAGE_LENGTH = 2000
 MAX_RECENT_MESSAGES = 50
-RECENT_MESSAGE_TTL_SECONDS = 120  # safety net; UI + logic use 60s window
+RECENT_MESSAGE_TTL_SECONDS = 200  # safety net; UI + logic use 3min window
 
 
 async def send_message(shade_id: str, room_id: str, body: str) -> tuple[bool, str | None, str | None, str | None]:
@@ -40,7 +40,7 @@ async def send_message(shade_id: str, room_id: str, body: str) -> tuple[bool, st
     return True, None, text, ts
 
 
-async def get_recent_messages(room_id: str, max_age_seconds: int = 60) -> list[dict[str, Any]]:
+async def get_recent_messages(room_id: str, max_age_seconds: int = 180) -> list[dict[str, Any]]:
     """Return recent messages for room within max_age_seconds, oldest first."""
     redis = await get_redis()
     key = f"room:{room_id}:recent_messages"

@@ -4,7 +4,10 @@
       v-for="orb in orbs"
       :key="orb.id"
       class="shade-orb-shell"
-      :class="`shade-orb-shell--${orb.side}`"
+      :class="[
+        `shade-orb-shell--${orb.side}`,
+        { 'shade-orb-shell--fade-out': orb.fadeOut },
+      ]"
       :style="{ top: `${orb.offset}%` }"
     >
       <div
@@ -43,6 +46,9 @@ import { shadeColor } from '../utils/colors'
 const props = defineProps({
   presence: { type: Array, default: () => [] },
   messages: { type: Array, default: () => [] },
+  myShadeId: { type: String, default: null },
+  transitionState: { type: String, default: null },
+  leavingShadeIds: { type: Array, default: () => [] },
 })
 
 const now = ref(Date.now())
@@ -66,8 +72,15 @@ onUnmounted(() => {
 const BUBBLE_MS = 6000
 
 const orbs = computed(() => {
-  const list = props.presence || []
+  const pres = props.presence || []
+  const leaving = props.leavingShadeIds || []
+  const list = [...pres]
+  leaving.forEach((id) => {
+    if (!list.includes(id)) list.push(id)
+  })
   const msgs = props.messages || []
+  const myId = props.myShadeId
+  const trans = props.transitionState
   return list.map((id, index) => {
     const side = index % 2 === 0 ? 'left' : 'right'
     const slot = Math.floor(index / 2)
@@ -75,6 +88,9 @@ const orbs = computed(() => {
     const color = shadeColor(id)
     const flame = flameGradient(color)
     const delay = (index % 5) * 0.15
+    const isMeLeaving = myId && id === myId && trans === 'out'
+    const isOtherLeaving = leaving.includes(id)
+    const fadeOut = isMeLeaving || isOtherLeaving
 
     // Find latest recent message for this shade within BUBBLE_MS
     let latestText = null
@@ -99,7 +115,7 @@ const orbs = computed(() => {
       bubbleOpacity = 1 - ratio
     }
 
-    return { id, side, offset, color, flame, delay, bubble, bubbleOpacity }
+    return { id, side, offset, color, flame, delay, bubble, bubbleOpacity, fadeOut }
   })
 })
 
@@ -144,6 +160,14 @@ function flameGradient(color) {
 
 .shade-orb-shell--right {
   right: 10%;
+}
+
+.shade-orb-shell--fade-out {
+  opacity: 0;
+  transition: opacity 0.28s ease-out;
+}
+.shade-orb-shell:not(.shade-orb-shell--fade-out) {
+  transition: opacity 0.28s ease-out;
 }
 
 .shade-orb-core {

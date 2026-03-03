@@ -62,7 +62,7 @@ async def handle_join(
     presence = await _get_presence(room_id)
     exits = _exits_for_client(room_id)
     recent_messages = await get_recent_messages(room_id)
-    await ws.send_json(room_snapshot(room_id, room_name, exits, presence, recent_messages))
+    await ws.send_json(room_snapshot(room_id, room_name, exits, presence, recent_messages, my_shade_id=shade_id))
     # Notify others in room of presence update
     for conn in ws_state.get_connections_in_room(room_id):
         if conn.get("connection_id") != connection_id and conn.get("ws"):
@@ -105,7 +105,7 @@ async def handle_move(
     presence = await _get_presence(to_room_id)
     exits = _exits_for_client(to_room_id)
     recent_messages = await get_recent_messages(to_room_id)
-    await ws.send_json(room_snapshot(to_room_id, room_name, exits, presence, recent_messages))
+    await ws.send_json(room_snapshot(to_room_id, room_name, exits, presence, recent_messages, my_shade_id=shade_id))
     # Notify both rooms of presence update
     for rid in (from_room_id, to_room_id):
         p = await _get_presence(rid)

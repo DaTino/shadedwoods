@@ -7,7 +7,7 @@
 
 <style>
   #app {
-    font-family: system-ui, sans-serif;
+    font-family: Georgia, 'Times New Roman', serif;
     min-height: 100vh;
   }
 </style>

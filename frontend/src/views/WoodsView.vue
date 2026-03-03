@@ -7,11 +7,19 @@
     <main class="woods-main">
       <div class="scene-wrap">
         <div v-if="room" class="scene-shell">
-          <TheScene
-            :room="room"
-            :send-move="sendMove"
+          <div class="scene-shell__scene">
+            <TheScene
+              :room="room"
+              :send-move="sendMove"
+            />
+          </div>
+          <ShadeOrbs
+            :presence="presence"
+            :messages="messages"
+            :my-shade-id="myShadeId"
+            :transition-state="transitionState"
+            :leaving-shade-ids="leavingShadeIds"
           />
-          <ShadeOrbs :presence="presence" :messages="messages" />
           <SceneChat :messages="messages" :send-say="sendSay" />
         </div>
         <p v-else class="connecting">Connecting…</p>
@@ -33,6 +41,9 @@ const {
   room,
   presence,
   messages,
+  transitionState,
+  myShadeId,
+  leavingShadeIds,
   sendMove,
   sendSay,
   connect,
@@ -92,6 +103,18 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 200px;
+  background-color: #1a1a1a;
+}
+.scene-shell__scene {
+  position: relative;
+  z-index: 0;
+}
+.scene-shell :deep(.shade-orbs) {
+  z-index: 1;
+}
+.scene-shell :deep(.scene-chat) {
+  z-index: 2;
 }
 .connecting {
   color: #888;

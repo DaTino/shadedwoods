@@ -76,7 +76,7 @@ onUnmounted(() => {
   }
 })
 
-const MAX_AGE_MS = 60_000
+const MAX_AGE_MS = 180_000 // 3 minutes
 
 function messageStyle(m) {
   if (!m.ts) return {}

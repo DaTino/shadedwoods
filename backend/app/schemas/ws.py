@@ -25,8 +25,9 @@ def room_snapshot(
     exits: list[dict],
     presence: list[str],
     recent_messages: list[dict] | None = None,
+    my_shade_id: str | None = None,
 ) -> dict:
-    return {
+    out = {
         "type": "room_snapshot",
         "room_id": room_id,
         "room_name": room_name,
@@ -34,6 +35,9 @@ def room_snapshot(
         "presence": presence,
         "recent_messages": recent_messages or [],
     }
+    if my_shade_id is not None:
+        out["my_shade_id"] = my_shade_id
+    return out
 
 
 def presence_update(presence: list[str]) -> dict:

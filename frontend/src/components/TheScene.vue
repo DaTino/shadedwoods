@@ -1,5 +1,7 @@
 <template>
-  <div class="scene" :style="sceneStyle">
+  <div class="scene">
+    <div class="scene-bg scene-bg--back" :style="bgStyle(previousRoomId || room?.room_id)"></div>
+    <div class="scene-bg scene-bg--front" :style="frontBgStyle"></div>
     <div class="nav-pad">
       <button
         class="nav-btn nav-btn--up"
@@ -45,12 +47,16 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 const props = defineProps({
   room: { type: Object, required: true },
   sendMove: { type: Function, required: true },
 })
+
+const previousRoomId = ref(null)
+const topOpacity = ref(1)
+const FADE_MS = 400
 
 function findExit(dir) {
   const exits = props.room?.exits || []
@@ -59,16 +65,44 @@ function findExit(dir) {
   )
 }
 
+function bgStyle(roomId) {
+  const backgroundImage = roomId
+    ? `url(/rooms/${roomId}.png)`
+    : 'url(/clearing-bg.svg)'
+  return {
+    backgroundImage,
+    backgroundSize: 'cover',
+    backgroundPosition: 'center',
+  }
+}
+
 const northExit = computed(() => findExit('north'))
 const eastExit = computed(() => findExit('east'))
 const southExit = computed(() => findExit('south'))
 const westExit = computed(() => findExit('west'))
 
-const sceneStyle = computed(() => ({
-  backgroundImage: 'url(/clearing-bg.svg)',
-  backgroundSize: 'cover',
-  backgroundPosition: 'center',
+const frontBgStyle = computed(() => ({
+  ...bgStyle(props.room?.room_id),
+  opacity: topOpacity.value,
 }))
+
+watch(
+  () => props.room?.room_id,
+  (newId, oldId) => {
+    if (oldId != null && newId != null && oldId !== newId) {
+      previousRoomId.value = oldId
+      topOpacity.value = 0
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          topOpacity.value = 1
+        })
+      })
+      setTimeout(() => {
+        previousRoomId.value = newId
+      }, FADE_MS)
+    }
+  },
+)
 </script>
 
 <style scoped>
@@ -86,7 +120,19 @@ const sceneStyle = computed(() => ({
   justify-content: center;
   padding: 1rem;
   background-color: #2a3a2a;
+  overflow: hidden;
 }
+
+.scene-bg {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+.scene-bg--front {
+  z-index: 1;
+  transition: opacity 0.4s ease-out;
+}
+
 .nav-pad {
   position: absolute;
   top: 0.75rem;
