@@ -1,19 +1,12 @@
-"""Pytest fixtures (e.g. test client, db)."""
+"""Pytest fixtures (e.g. test client with lifespan, db)."""
 import pytest
-from httpx import ASGITransport, AsyncClient
+from fastapi.testclient import TestClient
 
 from app.main import app
 
 
 @pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
-@pytest.fixture
-async def client():
-    async with AsyncClient(
-        transport=ASGITransport(app=app),
-        base_url="http://test",
-    ) as ac:
-        yield ac
+def client():
+    """HTTP and WebSocket test client. Lifespan runs for the duration of the context."""
+    with TestClient(app) as c:
+        yield c

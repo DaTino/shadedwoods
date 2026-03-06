@@ -1,5 +1,9 @@
 """World service: in-memory map graph, spawn, move validation."""
+from __future__ import annotations
+
 from typing import Any
+
+from app.redis_client.client import get_redis
 
 # In-memory graph: 3×3 clearings, 2–4 exits each. No DB for map in MVP.
 # Grid: clearing_1 clearing_2 clearing_3
@@ -39,9 +43,20 @@ def get_exits(room_id: str) -> list[tuple[str, str]]:
     return list(room.get("exits", []))
 
 
-def validate_move(from_room_id: str, to_room_id: str) -> tuple[bool, str | None]:
+def _redis_room_shades_key(room_id: str) -> str:
+    """Redis set key for shades in a room (must match ws/handlers)."""
+    return f"room:{room_id}:shades"
+
+
+async def get_room_occupancy(room_id: str) -> int:
+    """Return current number of shades in room from Redis."""
+    redis = await get_redis()
+    return await redis.scard(_redis_room_shades_key(room_id))
+
+
+async def validate_move(from_room_id: str, to_room_id: str) -> tuple[bool, str | None]:
     """
-    Check if move from -> to is valid (adjacent). Capacity can be enforced later via Redis.
+    Check if move from -> to is valid (adjacent and destination under capacity).
     Returns (ok, error_message). error_message is None if ok.
     """
     room = get_room(from_room_id)
@@ -51,8 +66,12 @@ def validate_move(from_room_id: str, to_room_id: str) -> tuple[bool, str | None]
     allowed_ids = [e[1] for e in exits]
     if to_room_id not in allowed_ids:
         return False, "Not adjacent"
-    if get_room(to_room_id) is None:
+    dest_room = get_room(to_room_id)
+    if dest_room is None:
         return False, "Destination unknown"
-    # TODO: capacity check from Redis occupancy
+    capacity = dest_room.get("capacity", 0)
+    occupancy = await get_room_occupancy(to_room_id)
+    if occupancy >= capacity:
+        return False, "Clearing is full"
     # TODO: anti-targeting, fog clearings
     return True, None

@@ -90,7 +90,7 @@ async def handle_move(
     if last and (now - last).total_seconds() < MOVE_COOLDOWN_SECONDS:
         await ws.send_json(error("Move too fast"))
         return
-    ok, err = validate_move(from_room_id, to_room_id)
+    ok, err = await validate_move(from_room_id, to_room_id)
     if not ok:
         await ws.send_json(error(err or "Cannot move"))
         return
