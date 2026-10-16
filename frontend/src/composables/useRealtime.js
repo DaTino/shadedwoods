@@ -13,10 +13,13 @@ const notice = ref(null) // { id, text } — transient message for the user (err
 const bounced = ref(null) // { id, text } — our last message, if the server rejected it (to restore the draft)
 const moving = ref(false) // move sent, waiting for the server
 const coolingDown = ref(false) // server-enforced pause between moves
+const blocked = ref({}) // shade_id -> name for shades blocked this session
 
 const canMove = computed(
   () => status.value === 'open' && !!room.value && !moving.value && !coolingDown.value && !transitionState.value,
 )
+// The server stops delivering a blocked shade's words; this also hides anything it sent before.
+const visibleMessages = computed(() => messages.value.filter((m) => !(m.shade_id in blocked.value)))
 
 const WS_CLOSE_UNAUTHORIZED = 4401
 const MAX_MESSAGE_AGE_MS = 180_000 // 3 minutes, matches the server's recent-message window
@@ -40,6 +43,8 @@ let bounceSeq = 0
 // Texts we've sent, oldest first. Each say gets exactly one reply: our own message echoed back, or an error.
 let pendingSays = []
 const BOUNCE_CODES = new Set(['message_rejected', 'rate_limited'])
+// Blocks being re-applied on a fresh connection (the server keeps them per connection); answered quietly.
+let resyncingBlocks = new Set()
 
 function normalizeSnapshot(data) {
   return {
@@ -61,6 +66,11 @@ function applySnapshot(snap) {
   room.value = snap.room
   presence.value = snap.presence
   messages.value = snap.messages
+}
+
+function shadeName(shade_id) {
+  const known = presence.value.find((p) => p.shade_id === shade_id) || messages.value.find((m) => m.shade_id === shade_id)
+  return known?.name || 'That shade'
 }
 
 function showNotice(text) {
@@ -132,8 +142,23 @@ function handleServerMessage(data) {
       else messages.value = [...messages.value, msg]
       break
     }
+    case 'blocked': {
+      if (resyncingBlocks.delete(data.shade_id)) break
+      const name = blocked.value[data.shade_id] || shadeName(data.shade_id)
+      blocked.value = { ...blocked.value, [data.shade_id]: name }
+      showNotice(`${name}'s words won't reach you now.`)
+      break
+    }
+    case 'unblocked': {
+      const { [data.shade_id]: name = shadeName(data.shade_id), ...rest } = blocked.value
+      blocked.value = rest
+      showNotice(`You can hear ${name} again.`)
+      break
+    }
     case 'error':
       finishMove()
+      // A shade we'd blocked has long gone; nothing left to re-apply, and nothing to tell the user.
+      if (data.code === 'block_failed' && resyncingBlocks.delete(data.shade_id)) break
       if (BOUNCE_CODES.has(data.code) && pendingSays.length) {
         bounceSeq += 1
         bounced.value = { id: bounceSeq, text: pendingSays.shift() }
@@ -181,6 +206,8 @@ function connect() {
     reconnectAttempts = 0
     status.value = 'open'
     socket.send(JSON.stringify({ type: 'join' }))
+    resyncingBlocks = new Set(Object.keys(blocked.value))
+    resyncingBlocks.forEach((shade_id) => socket.send(JSON.stringify({ type: 'block', shade_id })))
   }
 
   socket.onmessage = (event) => {
@@ -228,6 +255,8 @@ function disconnect() {
   notice.value = null
   bounced.value = null
   pendingSays = []
+  blocked.value = {}
+  resyncingBlocks = new Set()
   me.value = null
   room.value = null
   presence.value = []
@@ -258,12 +287,37 @@ function sendSay(text) {
   return true
 }
 
+const OFFLINE_NOTICE = 'The path has gone dark. Try again in a moment.'
+
+/** Stop a shade's words reaching us for the rest of this session (confirmed by a `blocked` reply). */
+function sendBlock(shade_id) {
+  if (!send({ type: 'block', shade_id })) showNotice(OFFLINE_NOTICE)
+}
+
+function sendUnblock(shade_id) {
+  if (!send({ type: 'unblock', shade_id })) showNotice(OFFLINE_NOTICE)
+}
+
+/** Report a shade's conduct in the clearing we're in. Resolves true once it's filed. */
+async function reportShade(shade_id, reason) {
+  if (!room.value) return false
+  try {
+    await apiClient.submitReport({ shade_id, room_id: room.value.room_id, reason })
+  } catch (e) {
+    showNotice(e.message)
+    return false
+  }
+  showNotice('Report sent. Thank you for looking out for the woods.')
+  return true
+}
+
 export function useRealtime() {
   return {
     room,
     presence,
-    messages,
+    messages: visibleMessages,
     me,
+    blocked,
     transitionState,
     status,
     notice,
@@ -271,6 +325,9 @@ export function useRealtime() {
     canMove,
     sendMove,
     sendSay,
+    sendBlock,
+    sendUnblock,
+    reportShade,
     connect,
     disconnect,
   }

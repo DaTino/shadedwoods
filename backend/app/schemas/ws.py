@@ -19,10 +19,21 @@ class WsSay(BaseModel):
     text: str
 
 
+class WsBlock(BaseModel):
+    """Stop this shade's words reaching me for the rest of my session."""
+    type: Literal["block"] = "block"
+    shade_id: str = Field(min_length=1, max_length=64)
+
+
+class WsUnblock(BaseModel):
+    type: Literal["unblock"] = "unblock"
+    shade_id: str = Field(min_length=1, max_length=64)
+
+
 ClientMessage = TypeAdapter(
-    Annotated[Union[WsJoin, WsMove, WsSay], Field(discriminator="type")]
+    Annotated[Union[WsJoin, WsMove, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
 )
-CLIENT_MESSAGE_TYPES = {"join", "move", "say"}
+CLIENT_MESSAGE_TYPES = {"join", "move", "say", "block", "unblock"}
 
 
 # ---- Server -> Client ----
@@ -62,8 +73,17 @@ def message(msg: dict) -> dict:
     return {"type": "message", **msg}
 
 
-def error(msg: str, code: str | None = None) -> dict:
-    out = {"type": "error", "message": msg}
+def blocked(shade_id: str) -> dict:
+    return {"type": "blocked", "shade_id": shade_id}
+
+
+def unblocked(shade_id: str) -> dict:
+    return {"type": "unblocked", "shade_id": shade_id}
+
+
+def error(msg: str, code: str | None = None, **extra: Any) -> dict:
+    out: dict[str, Any] = {"type": "error", "message": msg}
     if code:
         out["code"] = code
+    out.update(extra)
     return out

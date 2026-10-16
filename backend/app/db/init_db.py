@@ -1,6 +1,6 @@
 """Create tables on startup (no Alembic for MVP)."""
 from app.models.base import Base
-from app.models import Account  # noqa: F401 - register with Base.metadata
+from app.models import Account, Report  # noqa: F401 - register with Base.metadata
 from app.db.session import async_engine
 
 

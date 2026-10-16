@@ -1,27 +1,10 @@
-"""WebSocket tests: auth, join, presence, movement, chat, robustness."""
+"""WebSocket tests: auth, join, presence, movement, chat, blocking, robustness."""
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from app.services import world_service
 from app.ws.gateway import WS_CLOSE_UNAUTHORIZED
-
-
-def recv(ws, msg_type: str) -> dict:
-    """Receive messages until one of msg_type arrives (skipping e.g. presence updates)."""
-    for _ in range(20):
-        data = ws.receive_json()
-        if data["type"] == msg_type:
-            return data
-    raise AssertionError(f"no {msg_type} message received")
-
-
-def join(ws) -> dict:
-    ws.send_json({"type": "join"})
-    return recv(ws, "room_snapshot")
-
-
-def presence_ids(payload: dict) -> list[str]:
-    return [p["shade_id"] for p in payload["presence"]]
+from tests.helpers import join, presence_ids, recv, say
 
 
 def set_capacity(monkeypatch, room_id: str, capacity: int) -> None:
@@ -208,6 +191,103 @@ def test_say_burst_limit(connect):
             recv(ws, "message")
         ws.send_json({"type": "say", "text": "one too many"})
         assert recv(ws, "error")["code"] == "rate_limited"
+
+
+# ---- blocking ----
+
+def test_blocked_shade_messages_are_not_delivered(connect):
+    with connect("blocker@test.example") as a, connect("pest@test.example") as b, connect("bystander@test.example") as c:
+        join(a)
+        pest = join(b)
+        join(c)
+        a.send_json({"type": "block", "shade_id": pest["my_shade_id"]})
+        assert recv(a, "blocked") == {"type": "blocked", "shade_id": pest["my_shade_id"]}
+
+        say(b, "hey you")
+        assert recv(c, "message")["text"] == "hey you"  # everyone else still hears it
+        say(c, "hello all")
+        # the first message the blocker sees is the bystander's, not the pest's
+        assert recv(a, "message")["text"] == "hello all"
+
+
+def test_block_follows_the_person_across_reconnects(connect):
+    """Blocks are by account (resolved server-side), so a fresh shade doesn't slip past them."""
+    with connect("steady@test.example") as a:
+        join(a)
+        with connect("returner@test.example") as b:
+            first = join(b)
+            a.send_json({"type": "block", "shade_id": first["my_shade_id"]})
+            recv(a, "blocked")
+        with connect("returner@test.example") as b:
+            second = join(b)
+            assert second["my_shade_id"] != first["my_shade_id"]
+            say(b, "it's me again")
+        a.send_json({"type": "say", "text": "ping"})
+        assert recv(a, "message")["text"] == "ping"
+
+
+def test_snapshot_hides_blocked_recent_messages(connect):
+    with connect("reader@test.example") as a, connect("noisy@test.example") as b:
+        join(a)
+        noisy = join(b)
+        say(b, "before the block")
+        a.send_json({"type": "block", "shade_id": noisy["my_shade_id"]})
+        recv(a, "blocked")
+        assert join(a)["recent_messages"] == []
+        # the blocked shade still sees its own words
+        assert [m["text"] for m in join(b)["recent_messages"]] == ["before the block"]
+
+
+def test_unblock_restores_delivery(connect):
+    with connect("forgiver@test.example") as a, connect("forgiven@test.example") as b:
+        join(a)
+        other = join(b)
+        a.send_json({"type": "block", "shade_id": other["my_shade_id"]})
+        recv(a, "blocked")
+        a.send_json({"type": "unblock", "shade_id": other["my_shade_id"]})
+        assert recv(a, "unblocked") == {"type": "unblocked", "shade_id": other["my_shade_id"]}
+        say(b, "thanks")
+        assert recv(a, "message")["text"] == "thanks"
+
+
+def test_cannot_block_yourself(connect):
+    """Neither your own shade nor another tab signed in to the same account."""
+    with connect("solo@test.example") as a, connect("solo@test.example") as a2:
+        me = join(a)
+        twin = join(a2)
+        for shade_id in (me["my_shade_id"], twin["my_shade_id"]):
+            a.send_json({"type": "block", "shade_id": shade_id})
+            err = recv(a, "error")
+            assert err["code"] == "block_failed"
+            assert err["shade_id"] == shade_id
+
+
+def test_block_unknown_shade_fails(connect):
+    with connect("nobody-there@test.example") as a:
+        join(a)
+        a.send_json({"type": "block", "shade_id": "ghost123"})
+        assert recv(a, "error")["code"] == "block_failed"
+
+
+def test_block_before_join_is_rejected(connect):
+    with connect("hasty-blocker@test.example") as a:
+        a.send_json({"type": "block", "shade_id": "whoever"})
+        assert a.receive_json() == {"type": "error", "message": "Not joined"}
+
+
+def test_shade_binding_is_server_only_and_lingers_briefly(connect, redis_sync):
+    from app.services.moderation_service import SHADE_ACCOUNT_LINGER_SECONDS, SHADE_ACCOUNT_TTL_SECONDS
+
+    with connect("bound@test.example") as ws:
+        me = join(ws)
+        key = f"shade_account:{me['my_shade_id']}"
+        account_id = redis_sync.get(key)
+        assert account_id
+        assert 0 < redis_sync.ttl(key) <= SHADE_ACCOUNT_TTL_SECONDS
+        say(ws, "nothing to see")
+        # nothing the client receives carries the account id
+        assert account_id not in str(join(ws))
+    assert SHADE_ACCOUNT_TTL_SECONDS < redis_sync.ttl(key) <= SHADE_ACCOUNT_LINGER_SECONDS
 
 
 # ---- robustness ----

@@ -1,13 +1,20 @@
-"""Handle incoming WebSocket messages: join, move, say, and disconnect cleanup."""
+"""Handle incoming WebSocket messages: join, move, say, block, and disconnect cleanup."""
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import WebSocket
 
-from app.services import presence_service
+from app.services import moderation_service, presence_service
 from app.services.chat_service import get_recent_messages, send_message
 from app.services.world_service import get_exits, get_room, spawn, validate_move
-from app.schemas.ws import error, message as msg_payload, presence_update, room_snapshot
+from app.schemas.ws import (
+    blocked,
+    error,
+    message as msg_payload,
+    presence_update,
+    room_snapshot,
+    unblocked,
+)
 from app.ws import state as ws_state
 
 MOVE_COOLDOWN_SECONDS = 2
@@ -15,10 +22,17 @@ BURST_MAX = 5
 BURST_WINDOW_SECONDS = 10
 
 
-async def _broadcast(room_id: str, payload: dict[str, Any], exclude_connection_id: str | None = None) -> None:
-    """Send payload to every connection in room (best effort)."""
+async def _broadcast(
+    room_id: str,
+    payload: dict[str, Any],
+    exclude_connection_id: str | None = None,
+    from_account_id: str | None = None,
+) -> None:
+    """Send payload to every connection in room (best effort), skipping any that blocked its sender."""
     for conn in ws_state.get_connections_in_room(room_id):
         if conn["connection_id"] == exclude_connection_id or not conn.get("ws"):
+            continue
+        if ws_state.blocks_account(conn, from_account_id):
             continue
         try:
             await conn["ws"].send_json(payload)
@@ -40,6 +54,18 @@ def _exits_for_client(room_id: str) -> list[dict]:
     return exits
 
 
+async def _visible_messages(conn: ws_state.ConnState, messages: list[dict]) -> list[dict]:
+    """Drop buffered messages written by anyone this connection has blocked."""
+    if not conn["blocked"] or not messages:
+        return messages
+    owners = await moderation_service.get_shade_accounts(list({m["shade_id"] for m in messages}))
+    return [
+        m
+        for m in messages
+        if m["shade_id"] not in conn["blocked"] and not ws_state.blocks_account(conn, owners.get(m["shade_id"]))
+    ]
+
+
 async def _send_snapshot(ws: WebSocket, conn: ws_state.ConnState) -> list[dict]:
     """Send the full room_snapshot for conn's current room; returns presence."""
     room_id = conn["room_id"]
@@ -51,7 +77,7 @@ async def _send_snapshot(ws: WebSocket, conn: ws_state.ConnState) -> list[dict]:
             room["name"] if room else room_id,
             _exits_for_client(room_id),
             presence,
-            await get_recent_messages(room_id),
+            await _visible_messages(conn, await get_recent_messages(room_id)),
             my_shade_id=conn["shade_id"],
             my_name=conn["name"],
             move_cooldown_seconds=MOVE_COOLDOWN_SECONDS,
@@ -60,7 +86,7 @@ async def _send_snapshot(ws: WebSocket, conn: ws_state.ConnState) -> list[dict]:
     return presence
 
 
-async def handle_join(connection_id: str, shade_id: str, name: str, ws: WebSocket) -> None:
+async def handle_join(connection_id: str, shade_id: str, name: str, account_id: str, ws: WebSocket) -> None:
     """Spawn shade into a room, send room_snapshot, notify others. Re-join just resends the snapshot."""
     conn = ws_state.get(connection_id)
     if conn:
@@ -71,7 +97,7 @@ async def handle_join(connection_id: str, shade_id: str, name: str, ws: WebSocke
         await ws.send_json(error("The woods are full right now. Try again soon.", code="woods_full"))
         return
     await presence_service.enter_room(shade_id, name, room["id"])
-    conn = ws_state.register(connection_id, shade_id, name, room["id"], ws)
+    conn = ws_state.register(connection_id, shade_id, name, account_id, room["id"], ws)
     presence = await _send_snapshot(ws, conn)
     await _broadcast(room["id"], presence_update(presence), exclude_connection_id=connection_id)
 
@@ -123,7 +149,33 @@ async def handle_say(connection_id: str, text: str, ws: WebSocket) -> None:
     if msg is None:
         await ws.send_json(error(err or "Send failed", code="message_rejected"))
         return
-    await _broadcast(room_id, msg_payload(msg))
+    await _broadcast(room_id, msg_payload(msg), from_account_id=conn["account_id"])
+
+
+async def handle_block(connection_id: str, shade_id: str, ws: WebSocket) -> None:
+    """Stop shade_id's messages (and whoever is behind it, under any shade) reaching this connection."""
+    conn = ws_state.get(connection_id)
+    if not conn:
+        await ws.send_json(error("Not joined"))
+        return
+    account_id, err = await moderation_service.resolve_block(conn["account_id"], shade_id)
+    if account_id is None:
+        await ws.send_json(error(err or "Can't block that shade", code="block_failed", shade_id=shade_id))
+        return
+    conn["blocked"][shade_id] = account_id
+    await ws.send_json(blocked(shade_id))
+
+
+async def handle_unblock(connection_id: str, shade_id: str, ws: WebSocket) -> None:
+    conn = ws_state.get(connection_id)
+    if not conn:
+        await ws.send_json(error("Not joined"))
+        return
+    account_id = conn["blocked"].pop(shade_id, None)
+    if account_id is not None:
+        # The same person may have been blocked under an earlier shade too; lift all of it.
+        conn["blocked"] = {sid: acc for sid, acc in conn["blocked"].items() if acc != account_id}
+    await ws.send_json(unblocked(shade_id))
 
 
 async def handle_disconnect(connection_id: str, shade_id: str) -> None:

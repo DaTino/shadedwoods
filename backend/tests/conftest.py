@@ -39,10 +39,18 @@ async def _ensure_test_database() -> None:
         await conn.close()
 
 
-async def _truncate_accounts() -> None:
+async def _truncate_tables() -> None:
     conn = await asyncpg.connect(**_asyncpg_kwargs(make_url(TEST_DATABASE_URL).database))
     try:
-        await conn.execute("TRUNCATE accounts")
+        await conn.execute("TRUNCATE reports, accounts")
+    finally:
+        await conn.close()
+
+
+async def _fetch(sql: str, *args) -> list[dict]:
+    conn = await asyncpg.connect(**_asyncpg_kwargs(make_url(TEST_DATABASE_URL).database))
+    try:
+        return [dict(row) for row in await conn.fetch(sql, *args)]
     finally:
         await conn.close()
 
@@ -65,8 +73,18 @@ def redis_sync():
 def client(redis_sync):
     """HTTP and WebSocket test client. Lifespan (table creation) runs for the duration of the context."""
     with TestClient(app) as c:
-        asyncio.run(_truncate_accounts())
+        asyncio.run(_truncate_tables())
         yield c
+
+
+@pytest.fixture
+def db_fetch(client):
+    """db_fetch(sql, *args) -> rows as dicts, read straight from the test database."""
+
+    def _db_fetch(sql: str, *args) -> list[dict]:
+        return asyncio.run(_fetch(sql, *args))
+
+    return _db_fetch
 
 
 @pytest.fixture

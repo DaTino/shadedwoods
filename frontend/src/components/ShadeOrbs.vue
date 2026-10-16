@@ -1,24 +1,38 @@
 <template>
-  <TransitionGroup tag="div" name="orb" class="shade-orbs" aria-hidden="true" :css="!pageHidden">
-    <div
+  <TransitionGroup
+    tag="div"
+    name="orb"
+    class="shade-orbs"
+    role="group"
+    aria-label="Shades in this clearing"
+    :css="!pageHidden"
+  >
+    <!-- Other shades are buttons (block / report); our own orb is just a light. -->
+    <component
+      :is="orb.isMe ? 'div' : 'button'"
       v-for="orb in orbs"
       :key="orb.id"
+      :type="orb.isMe ? undefined : 'button'"
       class="orb"
-      :class="[`orb--${orb.side}`, { 'orb--me': orb.isMe, 'orb--away': orb.away }]"
+      :class="[`orb--${orb.side}`, { 'orb--me': orb.isMe, 'orb--away': orb.away, 'orb--blocked': orb.blocked }]"
       :style="{
         left: `${orb.x}%`,
         top: `${orb.y}%`,
         '--orb-color': orb.color,
         '--orb-delay': `${orb.delay}s`,
       }"
+      :aria-hidden="orb.isMe ? 'true' : undefined"
+      :aria-label="orb.isMe ? undefined : `${orb.name}${orb.blocked ? ' (blocked)' : ''}: block or report`"
+      :aria-haspopup="orb.isMe ? undefined : 'dialog'"
+      @click="orb.isMe || emit('select', { shade_id: orb.id, name: orb.name, el: $event.currentTarget })"
     >
-      <div class="orb__flame" />
-      <div class="orb__core" :class="{ 'orb__core--speaking': orb.bubble }" />
-      <div class="orb__name">{{ orb.name }}<span v-if="orb.isMe" class="orb__you"> · you</span></div>
-      <div v-if="orb.bubble" class="orb__bubble" :style="{ opacity: orb.bubbleOpacity }">
+      <div class="orb__flame" aria-hidden="true" />
+      <div class="orb__core" :class="{ 'orb__core--speaking': orb.bubble }" aria-hidden="true" />
+      <div class="orb__name" aria-hidden="true">{{ orb.name }}<span v-if="orb.isMe" class="orb__you"> · you</span><span v-else-if="orb.blocked" class="orb__you"> · blocked</span></div>
+      <div v-if="orb.bubble" class="orb__bubble" :style="{ opacity: orb.bubbleOpacity }" aria-hidden="true">
         {{ orb.bubble }}
       </div>
-    </div>
+    </component>
   </TransitionGroup>
 </template>
 
@@ -33,7 +47,9 @@ const props = defineProps({
   messages: { type: Array, default: () => [] },
   myShadeId: { type: String, default: null },
   transitionState: { type: String, default: null },
+  blocked: { type: Object, default: () => ({}) }, // shade_id -> name
 })
+const emit = defineEmits(['select'])
 
 const now = useNow()
 const BUBBLE_MS = 6000
@@ -121,6 +137,7 @@ const orbs = computed(() =>
       delay: (h % 10) * 0.3,
       isMe,
       away: isMe && props.transitionState === 'out',
+      blocked: id in props.blocked,
       bubble: bubble?.text ?? null,
       bubbleOpacity: bubble?.opacity ?? 0,
     }
@@ -137,13 +154,40 @@ const orbs = computed(() =>
 
 .orb {
   position: absolute;
+  display: block;
   width: 26px;
   height: 26px;
   margin: -13px 0 0 -13px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
   transition: opacity 0.28s ease-out;
 }
 .orb--away {
   opacity: 0;
+}
+button.orb {
+  pointer-events: auto;
+  cursor: pointer;
+}
+button.orb:hover .orb__name,
+button.orb:focus-visible .orb__name {
+  opacity: 1;
+}
+button.orb:hover .orb__core {
+  filter: brightness(1.25);
+}
+button.orb:focus-visible {
+  outline: none;
+}
+button.orb:focus-visible .orb__core {
+  outline: 2px solid var(--moss);
+  outline-offset: 4px;
+}
+.orb--blocked {
+  opacity: 0.3;
 }
 
 .orb-enter-active,

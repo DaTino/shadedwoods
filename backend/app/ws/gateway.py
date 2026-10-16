@@ -13,10 +13,17 @@ from sqlalchemy import select
 from app.core.security import decode_access_token
 from app.db.session import AsyncSessionLocal
 from app.models.account import Account
-from app.schemas.ws import CLIENT_MESSAGE_TYPES, ClientMessage, WsJoin, WsMove, WsSay, error
-from app.services import presence_service
+from app.schemas.ws import CLIENT_MESSAGE_TYPES, ClientMessage, WsBlock, WsJoin, WsMove, WsSay, WsUnblock, error
+from app.services import moderation_service, presence_service
 from app.services.persona_service import generate_shade_name
-from app.ws.handlers import handle_disconnect, handle_join, handle_move, handle_say
+from app.ws.handlers import (
+    handle_block,
+    handle_disconnect,
+    handle_join,
+    handle_move,
+    handle_say,
+    handle_unblock,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,11 +48,12 @@ async def _get_account_from_token(token: str) -> Account | None:
 
 
 async def _keep_presence_alive(shade_id: str) -> None:
-    """Refresh this shade's presence TTL while the socket is open."""
+    """Refresh this shade's presence (and server-only account binding) TTL while the socket is open."""
     while True:
         await asyncio.sleep(KEEPALIVE_INTERVAL_SECONDS)
         try:
             await presence_service.touch(shade_id)
+            await moderation_service.touch_shade(shade_id)
         except Exception:
             logger.warning("presence keepalive failed for shade %s", shade_id, exc_info=True)
 
@@ -63,13 +71,15 @@ async def websocket_endpoint(
         await websocket.close(code=WS_CLOSE_UNAUTHORIZED)
         return
 
-    # Ephemeral persona for this session only; never linked to the account in storage.
+    # Ephemeral persona for this session only; never stored durably or shown with the account.
+    # The short-lived, server-only binding lets blocks and reports reach the person behind it.
     shade_id = uuid.uuid4().hex[:8]
     name = generate_shade_name()
     connection_id = uuid.uuid4().hex
     keepalive = asyncio.create_task(_keep_presence_alive(shade_id))
 
     try:
+        await moderation_service.bind_shade(shade_id, account.id)
         while True:
             raw = await websocket.receive_text()
             try:
@@ -88,11 +98,15 @@ async def websocket_endpoint(
                 continue
             try:
                 if isinstance(msg, WsJoin):
-                    await handle_join(connection_id, shade_id, name, websocket)
+                    await handle_join(connection_id, shade_id, name, account.id, websocket)
                 elif isinstance(msg, WsMove):
                     await handle_move(connection_id, msg.to_room_id, websocket)
                 elif isinstance(msg, WsSay):
                     await handle_say(connection_id, msg.text, websocket)
+                elif isinstance(msg, WsBlock):
+                    await handle_block(connection_id, msg.shade_id, websocket)
+                elif isinstance(msg, WsUnblock):
+                    await handle_unblock(connection_id, msg.shade_id, websocket)
             except WebSocketDisconnect:
                 raise
             except Exception:
@@ -107,3 +121,4 @@ async def websocket_endpoint(
             with contextlib.suppress(asyncio.CancelledError):
                 await keepalive
             await handle_disconnect(connection_id, shade_id)
+            await moderation_service.release_shade(shade_id)

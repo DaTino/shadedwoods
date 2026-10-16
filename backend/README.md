@@ -30,11 +30,13 @@ Connect to `/ws?token=<JWT>`. An invalid or missing token gets an `error` (`code
 
 Client → server:
 
-| type   | fields       |
-|--------|--------------|
-| `join` | —            |
-| `move` | `to_room_id` |
-| `say`  | `text`       |
+| type      | fields       |
+|-----------|--------------|
+| `join`    | —            |
+| `move`    | `to_room_id` |
+| `say`     | `text`       |
+| `block`   | `shade_id`   |
+| `unblock` | `shade_id`   |
 
 Server → client:
 
@@ -43,9 +45,17 @@ Server → client:
 | `room_snapshot`   | `room_id`, `room_name`, `exits[{direction, to_room_id, to_room_name}]`, `presence[{shade_id, name}]`, `recent_messages[]`, `my_shade_id`, `my_name`, `move_cooldown_seconds` |
 | `presence_update` | `presence[{shade_id, name}]` (arrival order) |
 | `message`         | `id`, `shade_id`, `name`, `text`, `ts` |
-| `error`           | `message`, optional `code` (`move_too_fast`, `move_blocked`, `rate_limited`, `message_rejected`, `woods_full`, `unauthorized`) |
+| `blocked` / `unblocked` | `shade_id` (confirms a `block` / `unblock`) |
+| `error`           | `message`, optional `code` (`move_too_fast`, `move_blocked`, `rate_limited`, `message_rejected`, `woods_full`, `unauthorized`, `block_failed` — the last also carries `shade_id`) |
 
-Each connection gets a fresh ephemeral `shade_id` and generated name (e.g. "Pale Moth"); neither is stored durably or linked to the account.
+Each connection gets a fresh ephemeral `shade_id` and generated name (e.g. "Pale Moth"); neither is stored durably or shown alongside the account.
+
+## Blocking and reporting
+
+The gateway binds each shade to its account in Redis (`shade_account:{shade_id}`, server-only, never sent to clients). The binding is refreshed with presence and lingers 200 s after disconnect, matching the chat buffer, so a shade can still be acted on after it walks off.
+
+- **Block** (`block` over the WebSocket): the blocked person's messages, live and in `recent_messages`, stop reaching this connection. The block is held by account, so it still applies if they reconnect under a new shade. It lives only as long as the blocker's connection (clients re-send their blocks after reconnecting) and is never stored. The blocked shade isn't told and still appears in presence.
+- **Report** (`POST /api/v1/reports`, Bearer auth): body `{shade_id, room_id, reason}`, where `reason` is a conduct category: `spam`, `sexual`, `harassment`, `following` or `threats`. The reporter must have a shade in `room_id`. The `reports` table stores only the reporter and reported account ids, room, reason, timestamp, and an excerpt of the reported shade's own recent lines in that room (up to 10, `{text, ts}`). Returns `201 {id, created_at}`, or `200` with the earlier report if the same person reported the same account in the last 10 minutes. Errors: `401` unauthenticated, `400` reporting yourself, `404` shade gone or never here, `409` reporter not in that clearing, `422` unknown reason, `429` over 10 reports per hour.
 
 ## Presence
 

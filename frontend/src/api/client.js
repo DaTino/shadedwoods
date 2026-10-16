@@ -109,4 +109,23 @@ export async function getMe() {
   return res.json()
 }
 
-export default { getToken, setToken, clearToken, onUnauthorized, checkSession, login, logout, getMe, request }
+/** Report a shade in the clearing we're in. reason: spam | sexual | harassment | following | threats */
+export async function submitReport({ shade_id, room_id, reason }) {
+  let res
+  try {
+    res = await request('/reports', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shade_id, room_id, reason }),
+    })
+  } catch {
+    throw new Error("Couldn't reach the woods. Try again in a moment.")
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}))
+    throw new Error(typeof err.detail === 'string' ? err.detail : "The report couldn't be sent.")
+  }
+  return res.json()
+}
+
+export default { getToken, setToken, clearToken, onUnauthorized, checkSession, login, logout, getMe, submitReport, request }

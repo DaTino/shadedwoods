@@ -3,7 +3,9 @@
 import uuid
 from typing import Any
 
-ConnState = dict[str, Any]  # shade_id, name, room_id, ws, last_move_at, msg_count, ...
+# shade_id, name, room_id, ws, last_move_at, msg_count, ...
+# account_id and blocked are server-only: never put them in a payload.
+ConnState = dict[str, Any]
 
 _connections: dict[str, ConnState] = {}
 
@@ -12,16 +14,18 @@ def make_connection_id() -> str:
     return str(uuid.uuid4())
 
 
-def register(connection_id: str, shade_id: str, name: str, room_id: str, ws: Any) -> ConnState:
+def register(connection_id: str, shade_id: str, name: str, account_id: str, room_id: str, ws: Any) -> ConnState:
     conn: ConnState = {
         "connection_id": connection_id,
         "shade_id": shade_id,
         "name": name,
+        "account_id": account_id,
         "room_id": room_id,
         "ws": ws,
         "last_move_at": None,
         "msg_count": 0,
         "last_msg_reset_at": None,
+        "blocked": {},  # shade_id -> account_id this session has blocked
     }
     _connections[connection_id] = conn
     return conn
@@ -37,6 +41,10 @@ def get(connection_id: str) -> ConnState | None:
 
 def get_connections_in_room(room_id: str) -> list[ConnState]:
     return [c for c in _connections.values() if c.get("room_id") == room_id]
+
+
+def blocks_account(conn: ConnState, account_id: str | None) -> bool:
+    return account_id is not None and account_id in conn["blocked"].values()
 
 
 def set_room(connection_id: str, room_id: str) -> None:

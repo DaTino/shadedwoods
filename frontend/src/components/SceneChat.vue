@@ -16,7 +16,16 @@
         :class="{ 'scene-chat__message--mine': m.shade_id === myShadeId }"
         :style="{ opacity: opacityFor(m) }"
       >
-        <span class="scene-chat__author" :style="{ color: shadeColor(m.shade_id) }">{{ m.name }}</span>
+        <span v-if="m.shade_id === myShadeId" class="scene-chat__author" :style="{ color: shadeColor(m.shade_id) }">{{ m.name }}</span>
+        <button
+          v-else
+          type="button"
+          class="scene-chat__author"
+          :style="{ color: shadeColor(m.shade_id) }"
+          title="Block or report"
+          aria-haspopup="dialog"
+          @click="emit('select-shade', { shade_id: m.shade_id, name: m.name, el: $event.currentTarget })"
+        >{{ m.name }}</button>
         <span class="scene-chat__text">{{ m.text }}</span>
       </div>
     </div>
@@ -51,6 +60,7 @@ const props = defineProps({
   bounced: { type: Object, default: null }, // { id, text } of a message the server rejected
   sendSay: { type: Function, required: true },
 })
+const emit = defineEmits(['select-shade'])
 
 const MAX_AGE_MS = 180_000 // 3 minutes; messages fade out over this window
 const now = useNow()
@@ -174,6 +184,19 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown))
   margin-right: 0.4rem;
   font-weight: bold;
   letter-spacing: 0.02em;
+}
+button.scene-chat__author {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: bold;
+  text-shadow: inherit;
+  cursor: pointer;
+}
+button.scene-chat__author:hover {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
 }
 .scene-chat__text {
   color: var(--ink);

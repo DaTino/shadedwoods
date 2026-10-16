@@ -26,6 +26,8 @@
             :messages="messages"
             :my-shade-id="me?.shade_id"
             :transition-state="transitionState"
+            :blocked="blocked"
+            @select="openMenu"
           />
           <Transition name="notice">
             <div v-if="notice" :key="notice.id" class="notice" role="alert">{{ notice.text }}</div>
@@ -43,6 +45,7 @@
           :disabled="status !== 'open'"
           :bounced="bounced"
           :send-say="sendSay"
+          @select-shade="openMenu"
         />
       </div>
       <div v-else class="woods__waiting">
@@ -50,16 +53,32 @@
         <p>{{ status === 'reconnecting' ? 'Finding the path…' : 'Stepping into the woods…' }}</p>
       </div>
     </main>
+
+    <Teleport to="body">
+      <ShadeMenu
+        v-if="menu"
+        :key="menu.seq"
+        :shade="menu"
+        :anchor="menu.anchor"
+        :trigger="menu.trigger"
+        :is-blocked="menu.shade_id in blocked"
+        @close="closeMenu"
+        @block="onBlock"
+        @unblock="onUnblock"
+        @report="onReport"
+      />
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useAuth } from '../composables/useAuth'
 import { useRealtime } from '../composables/useRealtime'
 import TheScene from '../components/TheScene.vue'
 import ShadeOrbs from '../components/ShadeOrbs.vue'
 import SceneChat from '../components/SceneChat.vue'
+import ShadeMenu from '../components/ShadeMenu.vue'
 
 const { logout } = useAuth()
 const {
@@ -67,6 +86,7 @@ const {
   presence,
   messages,
   me,
+  blocked,
   transitionState,
   status,
   notice,
@@ -74,9 +94,48 @@ const {
   canMove,
   sendMove,
   sendSay,
+  sendBlock,
+  sendUnblock,
+  reportShade,
   connect,
   disconnect,
 } = useRealtime()
+
+// Block / report menu for another shade, opened from its orb or its name in the chat.
+const menu = ref(null) // { seq, shade_id, name, anchor: DOMRect, trigger: HTMLElement }
+let menuSeq = 0
+
+function openMenu({ shade_id, name, el }) {
+  if (menu.value?.trigger === el) {
+    closeMenu()
+    return
+  }
+  menuSeq += 1
+  menu.value = { seq: menuSeq, shade_id, name, anchor: el.getBoundingClientRect(), trigger: el }
+}
+
+function closeMenu() {
+  menu.value = null
+}
+
+function onBlock() {
+  sendBlock(menu.value.shade_id)
+  closeMenu()
+}
+
+function onUnblock() {
+  sendUnblock(menu.value.shade_id)
+  closeMenu()
+}
+
+function onReport(reason) {
+  const { shade_id } = menu.value
+  closeMenu()
+  reportShade(shade_id, reason)
+}
+
+// Whatever was clicked belongs to the clearing we just left.
+watch(() => room.value?.room_id, closeMenu)
 
 const statusLabel = computed(() => {
   if (status.value === 'open') return me.value ? `You are ${me.value.name}` : 'Connected'
