@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.redis_client.client import get_redis
+from app.services.presence_service import get_occupancy
 
 # In-memory graph: 3×3 clearings, 2–4 exits each. No DB for map in MVP.
 # Grid: clearing_1 clearing_2 clearing_3
@@ -31,7 +31,7 @@ def get_room(room_id: str) -> dict | None:
 
 
 def get_initial_room() -> dict:
-    """Return the spawn room (same for everyone in MVP)."""
+    """Return the default spawn room."""
     return ROOM_BY_ID[INITIAL_ROOM_ID]
 
 
@@ -43,15 +43,21 @@ def get_exits(room_id: str) -> list[tuple[str, str]]:
     return list(room.get("exits", []))
 
 
-def _redis_room_shades_key(room_id: str) -> str:
-    """Redis set key for shades in a room (must match ws/handlers)."""
-    return f"room:{room_id}:shades"
+async def spawn() -> dict | None:
+    """Pick a room for a newly joined shade: the initial room, else the emptiest room with space.
 
-
-async def get_room_occupancy(room_id: str) -> int:
-    """Return current number of shades in room from Redis."""
-    redis = await get_redis()
-    return await redis.scard(_redis_room_shades_key(room_id))
+    Returns None if every clearing is full.
+    """
+    initial = get_initial_room()
+    if await get_occupancy(initial["id"]) < initial.get("capacity", 0):
+        return initial
+    best: tuple[int, dict] | None = None
+    for room in ROOM_BY_ID.values():
+        occupancy = await get_occupancy(room["id"])
+        if occupancy < room.get("capacity", 0) and (best is None or occupancy < best[0]):
+            best = (occupancy, room)
+    # TODO: spawn balancing by trust tier, fog clearings
+    return best[1] if best else None
 
 
 async def validate_move(from_room_id: str, to_room_id: str) -> tuple[bool, str | None]:
@@ -65,13 +71,13 @@ async def validate_move(from_room_id: str, to_room_id: str) -> tuple[bool, str |
     exits = get_exits(from_room_id)
     allowed_ids = [e[1] for e in exits]
     if to_room_id not in allowed_ids:
-        return False, "Not adjacent"
+        return False, "There's no path that way."
     dest_room = get_room(to_room_id)
     if dest_room is None:
         return False, "Destination unknown"
     capacity = dest_room.get("capacity", 0)
-    occupancy = await get_room_occupancy(to_room_id)
+    occupancy = await get_occupancy(to_room_id)
     if occupancy >= capacity:
-        return False, "Clearing is full"
+        return False, "That clearing is full."
     # TODO: anti-targeting, fog clearings
     return True, None

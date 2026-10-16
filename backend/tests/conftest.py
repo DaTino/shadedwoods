@@ -1,12 +1,91 @@
-"""Pytest fixtures (e.g. test client with lifespan, db)."""
-import pytest
-from fastapi.testclient import TestClient
+"""Pytest fixtures. Tests run against a separate Postgres database and Redis DB so dev data is untouched.
 
-from app.main import app
+Override with TEST_DATABASE_URL / TEST_REDIS_URL. Requires Postgres + Redis running
+(e.g. `docker compose up -d db redis`).
+"""
+import asyncio
+import os
+from urllib.parse import urlencode
+
+TEST_DATABASE_URL = os.environ.get(
+    "TEST_DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/shaded_woods_test"
+)
+TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
+# Must be set before the app (and its settings/engine) is imported; env vars beat .env.
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
+os.environ["REDIS_URL"] = TEST_REDIS_URL
+
+import asyncpg  # noqa: E402
+import pytest  # noqa: E402
+import redis  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+from sqlalchemy.engine import make_url  # noqa: E402
+
+from app.main import app  # noqa: E402
+
+
+def _asyncpg_kwargs(database: str) -> dict:
+    url = make_url(TEST_DATABASE_URL)
+    return {"user": url.username, "password": url.password, "host": url.host, "port": url.port, "database": database}
+
+
+async def _ensure_test_database() -> None:
+    db_name = make_url(TEST_DATABASE_URL).database
+    conn = await asyncpg.connect(**_asyncpg_kwargs("postgres"))
+    try:
+        if not await conn.fetchval("SELECT 1 FROM pg_database WHERE datname = $1", db_name):
+            await conn.execute(f'CREATE DATABASE "{db_name}"')
+    finally:
+        await conn.close()
+
+
+async def _truncate_accounts() -> None:
+    conn = await asyncpg.connect(**_asyncpg_kwargs(make_url(TEST_DATABASE_URL).database))
+    try:
+        await conn.execute("TRUNCATE accounts")
+    finally:
+        await conn.close()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def test_database():
+    asyncio.run(_ensure_test_database())
 
 
 @pytest.fixture
-def client():
-    """HTTP and WebSocket test client. Lifespan runs for the duration of the context."""
+def redis_sync():
+    """Sync Redis client on the test DB, flushed before each test."""
+    r = redis.Redis.from_url(TEST_REDIS_URL, decode_responses=True)
+    r.flushdb()
+    yield r
+    r.close()
+
+
+@pytest.fixture
+def client(redis_sync):
+    """HTTP and WebSocket test client. Lifespan (table creation) runs for the duration of the context."""
     with TestClient(app) as c:
+        asyncio.run(_truncate_accounts())
         yield c
+
+
+@pytest.fixture
+def login(client):
+    """login(email) -> access token (account is created on first login)."""
+
+    def _login(email: str, password: str = "testpass123") -> str:
+        resp = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+        assert resp.status_code == 200, resp.text
+        return resp.json()["access_token"]
+
+    return _login
+
+
+@pytest.fixture
+def connect(client, login):
+    """connect(email) -> websocket context manager for a logged-in user."""
+
+    def _connect(email: str):
+        return client.websocket_connect(f"/ws?{urlencode({'token': login(email)})}")
+
+    return _connect

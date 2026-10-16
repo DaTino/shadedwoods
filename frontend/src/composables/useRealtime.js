@@ -1,202 +1,274 @@
-import { ref, shallowRef } from 'vue'
+import { computed, ref } from 'vue'
 import apiClient from '../api/client'
-import { wsUrl } from '../env'
+import { wsBaseUrl } from '../env'
 
-const room = ref(null)
-const presence = ref([])
-const messages = ref([])
-const transitionState = ref(null) // null | 'out' | 'in' — only our orb fades
-const myShadeId = ref(null)
-const leavingShadeIds = ref([]) // shades that just left this room (fade-out for others)
+// Module-level state: one realtime session shared by whoever calls useRealtime().
+const room = ref(null) // { room_id, room_name, exits: [{ direction, to_room_id, to_room_name }] }
+const presence = ref([]) // [{ shade_id, name }] in arrival order
+const messages = ref([]) // [{ id, shade_id, name, text, ts }]
+const me = ref(null) // { shade_id, name }
+const transitionState = ref(null) // null | 'out' | 'in' — our own orb fades while changing rooms
+const status = ref('idle') // 'idle' | 'connecting' | 'open' | 'reconnecting' | 'unauthorized'
+const notice = ref(null) // { id, text } — transient message for the user (errors from the server)
+const bounced = ref(null) // { id, text } — our last message, if the server rejected it (to restore the draft)
+const moving = ref(false) // move sent, waiting for the server
+const coolingDown = ref(false) // server-enforced pause between moves
+
+const canMove = computed(
+  () => status.value === 'open' && !!room.value && !moving.value && !coolingDown.value && !transitionState.value,
+)
+
+const WS_CLOSE_UNAUTHORIZED = 4401
+const MAX_MESSAGE_AGE_MS = 180_000 // 3 minutes, matches the server's recent-message window
+const FADE_MS = 280
+const NOTICE_MS = 3500
+const MAX_RECONNECT_DELAY_MS = 15_000
 
 let ws = null
+let closingOnPurpose = false
+let reconnectAttempts = 0
 let reconnectTimeout = null
 let agingTimer = null
 let transitionTimeout = null
-let leavingTimeouts = new Map() // shade_id -> timeout
-const RECONNECT_DELAY = 2000
-const MAX_MESSAGE_AGE_MS = 180_000 // 3 minutes
-const FADE_MS = 280
+let noticeTimeout = null
+let cooldownTimeout = null
+let movingTimeout = null
+let moveCooldownMs = 2000
+let pendingSnapshot = null // next room's state, held while our orb fades out
+let noticeSeq = 0
+let bounceSeq = 0
+// Texts we've sent, oldest first. Each say gets exactly one reply: our own message echoed back, or an error.
+let pendingSays = []
+const BOUNCE_CODES = new Set(['message_rejected', 'rate_limited'])
 
-function getWsBaseUrl() {
-  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const host = window.location.host
-  return `${proto}//${host}`
+function normalizeSnapshot(data) {
+  return {
+    room: {
+      room_id: data.room_id,
+      room_name: data.room_name,
+      exits: data.exits || [],
+    },
+    presence: data.presence || [],
+    messages: (data.recent_messages || []).map(normalizeMessage),
+  }
+}
+
+function normalizeMessage(m) {
+  return { id: m.id, shade_id: m.shade_id, name: m.name, text: m.text, ts: m.ts }
+}
+
+function applySnapshot(snap) {
+  room.value = snap.room
+  presence.value = snap.presence
+  messages.value = snap.messages
+}
+
+function showNotice(text) {
+  if (noticeTimeout) clearTimeout(noticeTimeout)
+  noticeSeq += 1
+  notice.value = { id: noticeSeq, text }
+  noticeTimeout = setTimeout(() => {
+    notice.value = null
+    noticeTimeout = null
+  }, NOTICE_MS)
+}
+
+function finishMove() {
+  moving.value = false
+  if (movingTimeout) {
+    clearTimeout(movingTimeout)
+    movingTimeout = null
+  }
+}
+
+function startCooldown() {
+  coolingDown.value = true
+  if (cooldownTimeout) clearTimeout(cooldownTimeout)
+  cooldownTimeout = setTimeout(() => {
+    coolingDown.value = false
+    cooldownTimeout = null
+  }, moveCooldownMs)
+}
+
+function handleRoomSnapshot(data) {
+  if (data.my_shade_id) me.value = { shade_id: data.my_shade_id, name: data.my_name || 'You' }
+  if (data.move_cooldown_seconds != null) moveCooldownMs = data.move_cooldown_seconds * 1000
+  const snap = normalizeSnapshot(data)
+  const isNewRoom = room.value && data.room_id !== room.value.room_id
+  finishMove()
+  if (!isNewRoom) {
+    applySnapshot(snap)
+    return
+  }
+  startCooldown()
+  if (transitionTimeout) clearTimeout(transitionTimeout)
+  pendingSnapshot = snap
+  transitionState.value = 'out'
+  transitionTimeout = setTimeout(() => {
+    applySnapshot(pendingSnapshot)
+    pendingSnapshot = null
+    transitionState.value = 'in'
+    transitionTimeout = setTimeout(() => {
+      transitionTimeout = null
+      transitionState.value = null
+    }, FADE_MS)
+  }, FADE_MS)
+}
+
+function handleServerMessage(data) {
+  switch (data.type) {
+    case 'room_snapshot':
+      handleRoomSnapshot(data)
+      break
+    case 'presence_update':
+      // Updates for the room we're walking into are folded into the pending snapshot.
+      if (pendingSnapshot) pendingSnapshot.presence = data.presence || []
+      else presence.value = data.presence || []
+      break
+    case 'message': {
+      const msg = normalizeMessage(data)
+      if (msg.shade_id === me.value?.shade_id) pendingSays.shift()
+      if (pendingSnapshot) pendingSnapshot.messages.push(msg)
+      else messages.value = [...messages.value, msg]
+      break
+    }
+    case 'error':
+      finishMove()
+      if (BOUNCE_CODES.has(data.code) && pendingSays.length) {
+        bounceSeq += 1
+        bounced.value = { id: bounceSeq, text: pendingSays.shift() }
+      }
+      if (data.code !== 'unauthorized') showNotice(data.message)
+      break
+    default:
+      break
+  }
+}
+
+function startAging() {
+  if (agingTimer) return
+  agingTimer = setInterval(() => {
+    const cutoff = Date.now() - MAX_MESSAGE_AGE_MS
+    const kept = messages.value.filter((m) => {
+      const ts = Date.parse(m.ts)
+      return Number.isNaN(ts) || ts >= cutoff
+    })
+    if (kept.length !== messages.value.length) messages.value = kept
+  }, 5000)
+}
+
+function scheduleReconnect() {
+  reconnectAttempts += 1
+  const delay = Math.min(MAX_RECONNECT_DELAY_MS, 1000 * 2 ** (reconnectAttempts - 1))
+  status.value = 'reconnecting'
+  reconnectTimeout = setTimeout(() => {
+    reconnectTimeout = null
+    connect()
+  }, delay)
+}
+
+function connect() {
+  const token = apiClient.getToken()
+  if (!token || ws) return
+  closingOnPurpose = false
+  if (status.value !== 'reconnecting') status.value = 'connecting'
+  startAging()
+
+  const socket = new WebSocket(`${wsBaseUrl()}/ws?token=${encodeURIComponent(token)}`)
+  ws = socket
+
+  socket.onopen = () => {
+    reconnectAttempts = 0
+    status.value = 'open'
+    socket.send(JSON.stringify({ type: 'join' }))
+  }
+
+  socket.onmessage = (event) => {
+    let data
+    try {
+      data = JSON.parse(event.data)
+    } catch (e) {
+      console.warn('WS message parse error', e)
+      return
+    }
+    handleServerMessage(data)
+  }
+
+  socket.onclose = (event) => {
+    if (ws === socket) ws = null
+    finishMove()
+    pendingSays = []
+    if (closingOnPurpose) return
+    if (event.code === WS_CLOSE_UNAUTHORIZED) {
+      status.value = 'unauthorized'
+      return
+    }
+    scheduleReconnect()
+  }
+}
+
+function disconnect() {
+  closingOnPurpose = true
+  ;[reconnectTimeout, transitionTimeout, noticeTimeout, cooldownTimeout, movingTimeout].forEach((t) => t && clearTimeout(t))
+  reconnectTimeout = transitionTimeout = noticeTimeout = cooldownTimeout = movingTimeout = null
+  if (agingTimer) {
+    clearInterval(agingTimer)
+    agingTimer = null
+  }
+  if (ws) {
+    ws.close()
+    ws = null
+  }
+  reconnectAttempts = 0
+  pendingSnapshot = null
+  status.value = 'idle'
+  transitionState.value = null
+  moving.value = false
+  coolingDown.value = false
+  notice.value = null
+  bounced.value = null
+  pendingSays = []
+  me.value = null
+  room.value = null
+  presence.value = []
+  messages.value = []
+}
+
+function send(payload) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(payload))
+    return true
+  }
+  return false
+}
+
+/** Walk to an adjacent room. Returns false if a move isn't possible right now. */
+function sendMove(to_room_id) {
+  if (!canMove.value) return false
+  if (!send({ type: 'move', to_room_id })) return false
+  moving.value = true
+  movingTimeout = setTimeout(finishMove, 5000) // never get stuck if the reply is lost
+  return true
+}
+
+/** Say something in the current room. Returns false if not connected. */
+function sendSay(text) {
+  if (!send({ type: 'say', text })) return false
+  pendingSays.push(text)
+  return true
 }
 
 export function useRealtime() {
-  function startAging() {
-    if (agingTimer) return
-    agingTimer = setInterval(() => {
-      const now = Date.now()
-      messages.value = (messages.value || []).filter((m) => {
-        if (!m.ts) return true
-        const ts = Date.parse(m.ts)
-        if (Number.isNaN(ts)) return true
-        return now - ts <= MAX_MESSAGE_AGE_MS
-      })
-    }, 1000)
-  }
-
-  function connect() {
-    const token = apiClient.getToken()
-    if (!token) return
-    const base = getWsBaseUrl()
-    const url = `${base}/ws?token=${encodeURIComponent(token)}`
-    ws = new WebSocket(url)
-    startAging()
-
-    ws.onopen = () => {
-      ws.send(JSON.stringify({ type: 'join' }))
-    }
-
-    ws.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data)
-        switch (data.type) {
-          case 'room_snapshot': {
-            if (data.my_shade_id != null) myShadeId.value = data.my_shade_id
-            const isNewRoom = room.value && data.room_id !== room.value.room_id
-            if (isNewRoom) {
-              if (transitionTimeout) clearTimeout(transitionTimeout)
-              transitionState.value = 'out'
-              transitionTimeout = setTimeout(() => {
-                transitionTimeout = null
-                room.value = {
-                  room_id: data.room_id,
-                  room_name: data.room_name,
-                  exits: data.exits || [],
-                  presence: data.presence || [],
-                }
-                presence.value = data.presence || []
-                if (Array.isArray(data.recent_messages)) {
-                  messages.value = data.recent_messages.map((m) => ({
-                    shade_id: m.shade_id,
-                    text: m.text,
-                    ts: m.ts,
-                  }))
-                } else {
-                  messages.value = []
-                }
-                transitionState.value = 'in'
-                transitionTimeout = setTimeout(() => {
-                  transitionTimeout = null
-                  transitionState.value = null
-                }, FADE_MS)
-              }, FADE_MS)
-            } else {
-              room.value = {
-                room_id: data.room_id,
-                room_name: data.room_name,
-                exits: data.exits || [],
-                presence: data.presence || [],
-              }
-              presence.value = data.presence || []
-              if (Array.isArray(data.recent_messages)) {
-                messages.value = data.recent_messages.map((m) => ({
-                  shade_id: m.shade_id,
-                  text: m.text,
-                  ts: m.ts,
-                }))
-              } else {
-                messages.value = []
-              }
-            }
-            break
-          }
-          case 'presence_update': {
-            const next = data.presence || []
-            const prev = presence.value || []
-            if (prev.length > next.length) {
-              const left = prev.filter((id) => !next.includes(id))
-              leavingShadeIds.value = [...leavingShadeIds.value, ...left]
-              const FADE_MS_LOCAL = FADE_MS
-              left.forEach((id) => {
-                if (leavingTimeouts.get(id)) return
-                const t = setTimeout(() => {
-                  leavingTimeouts.delete(id)
-                  leavingShadeIds.value = leavingShadeIds.value.filter((x) => x !== id)
-                }, FADE_MS_LOCAL)
-                leavingTimeouts.set(id, t)
-              })
-            }
-            presence.value = next
-            if (room.value) room.value = { ...room.value, presence: next }
-            break
-          }
-          case 'message':
-            messages.value = [...(messages.value || []), {
-              shade_id: data.shade_id,
-              text: data.text,
-              ts: data.ts,
-            }]
-            break
-          case 'error':
-            console.warn('WS error:', data.message)
-            break
-          default:
-            break
-        }
-      } catch (e) {
-        console.warn('WS message parse error', e)
-      }
-    }
-
-    ws.onclose = () => {
-      ws = null
-      reconnectTimeout = setTimeout(connect, RECONNECT_DELAY)
-    }
-
-    ws.onerror = () => {}
-  }
-
-  function disconnect() {
-    if (reconnectTimeout) {
-      clearTimeout(reconnectTimeout)
-      reconnectTimeout = null
-    }
-    if (transitionTimeout) {
-      clearTimeout(transitionTimeout)
-      transitionTimeout = null
-    }
-    leavingTimeouts.forEach((t) => clearTimeout(t))
-    leavingTimeouts.clear()
-    if (agingTimer) {
-      clearInterval(agingTimer)
-      agingTimer = null
-    }
-    if (ws) {
-      ws.close()
-      ws = null
-    }
-    transitionState.value = null
-    myShadeId.value = null
-    leavingShadeIds.value = []
-    room.value = null
-    presence.value = []
-    messages.value = []
-  }
-
-  function sendMove(to_room_id) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'move', to_room_id }))
-    }
-  }
-
-  function sendSay(text) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'say', text }))
-    }
-  }
-
   return {
     room,
     presence,
     messages,
+    me,
     transitionState,
-    myShadeId,
-    leavingShadeIds,
+    status,
+    notice,
+    bounced,
+    canMove,
     sendMove,
     sendSay,
     connect,

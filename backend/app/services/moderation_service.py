@@ -21,5 +21,5 @@ def allow_message(shade_id: str, text: str) -> tuple[bool, str | None]:
     if tier == TRUST_TIER_NEW:
         # No links for new shades
         if "http://" in text or "https://" in text or "www." in text.lower():
-            return False, "Links not allowed for new shades"
+            return False, "Links aren't allowed for new shades."
     return True, None

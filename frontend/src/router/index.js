@@ -1,4 +1,5 @@
 import { createRouter, createWebHistory } from 'vue-router'
+import apiClient from '../api/client'
 import LoginView from '../views/LoginView.vue'
 import WoodsView from '../views/WoodsView.vue'
 
@@ -7,27 +8,21 @@ const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: LoginView },
     { path: '/', name: 'woods', component: WoodsView, meta: { requiresAuth: true } },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
 
 router.beforeEach(async (to) => {
   if (to.meta.requiresAuth) {
-    const token = apiClient.getToken()
-    if (!token) {
-      return { name: 'login' }
-    }
-    const ok = await apiClient.checkSession()
-    if (!ok) {
-      return { name: 'login' }
-    }
+    if (!(await apiClient.checkSession())) return { name: 'login' }
+  } else if (to.name === 'login' && apiClient.getToken()) {
+    if (await apiClient.checkSession()) return { name: 'woods' }
   }
   return true
 })
 
-// Lazy ref to avoid circular dependency; set in api/client.js
-let apiClient
-export function setApiClient(client) {
-  apiClient = client
-}
+apiClient.onUnauthorized(() => {
+  if (router.currentRoute.value.name !== 'login') router.push({ name: 'login' })
+})
 
 export default router

@@ -1,18 +1,30 @@
-"""WebSocket endpoint: connect with token, create shade_id, run message loop."""
+"""WebSocket endpoint: connect with token, create ephemeral shade, run message loop."""
+import asyncio
+import contextlib
 import json
+import logging
 import uuid
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
+import anyio
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.core.security import decode_access_token
 from app.db.session import AsyncSessionLocal
 from app.models.account import Account
-from app.ws import state as ws_state
-from app.ws.handlers import handle_join, handle_move, handle_say
-from app.schemas.ws import error
+from app.schemas.ws import CLIENT_MESSAGE_TYPES, ClientMessage, WsJoin, WsMove, WsSay, error
+from app.services import presence_service
+from app.services.persona_service import generate_shade_name
+from app.ws.handlers import handle_disconnect, handle_join, handle_move, handle_say
+
+logger = logging.getLogger(__name__)
 
 ws_router = APIRouter()
+
+# Close code the client treats as "session is invalid; go back to login, don't reconnect".
+WS_CLOSE_UNAUTHORIZED = 4401
+KEEPALIVE_INTERVAL_SECONDS = presence_service.PRESENCE_TTL_SECONDS / 3
 
 
 async def _get_account_from_token(token: str) -> Account | None:
@@ -28,25 +40,34 @@ async def _get_account_from_token(token: str) -> Account | None:
         return result.scalar_one_or_none()
 
 
+async def _keep_presence_alive(shade_id: str) -> None:
+    """Refresh this shade's presence TTL while the socket is open."""
+    while True:
+        await asyncio.sleep(KEEPALIVE_INTERVAL_SECONDS)
+        try:
+            await presence_service.touch(shade_id)
+        except Exception:
+            logger.warning("presence keepalive failed for shade %s", shade_id, exc_info=True)
+
+
 @ws_router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
     token: str | None = Query(None),
 ):
-    """Accept WebSocket; require token in query (?token=JWT). Create shade_id, then message loop."""
+    """Accept WebSocket; require token in query (?token=JWT). Create shade, then message loop."""
     await websocket.accept()
-    if not token:
-        await websocket.send_json(error("Missing token"))
-        await websocket.close()
-        return
-    account = await _get_account_from_token(token)
+    account = await _get_account_from_token(token) if token else None
     if not account:
-        await websocket.send_json(error("Invalid token"))
-        await websocket.close()
+        await websocket.send_json(error("Missing token" if not token else "Invalid token", code="unauthorized"))
+        await websocket.close(code=WS_CLOSE_UNAUTHORIZED)
         return
-    shade_id = str(uuid.uuid4())[:8]
-    connection_id = ws_state.make_connection_id()
-    joined = False
+
+    # Ephemeral persona for this session only; never linked to the account in storage.
+    shade_id = uuid.uuid4().hex[:8]
+    name = generate_shade_name()
+    connection_id = uuid.uuid4().hex
+    keepalive = asyncio.create_task(_keep_presence_alive(shade_id))
 
     try:
         while True:
@@ -56,29 +77,33 @@ async def websocket_endpoint(
             except json.JSONDecodeError:
                 await websocket.send_json(error("Invalid JSON"))
                 continue
-            msg_type = data.get("type")
-            if msg_type == "join":
-                await handle_join(connection_id, shade_id, websocket)
-                joined = True
+            if not isinstance(data, dict) or data.get("type") not in CLIENT_MESSAGE_TYPES:
+                # TODO: encounter message routing (Encounter Service)
+                await websocket.send_json(error("Unknown message type"))
                 continue
-            if not joined:
-                await websocket.send_json(error("Send join first"))
+            try:
+                msg = ClientMessage.validate_python(data)
+            except ValidationError:
+                await websocket.send_json(error("Malformed message"))
                 continue
-            if msg_type == "move":
-                to_room_id = data.get("to_room_id", "")
-                await handle_move(connection_id, shade_id, to_room_id, websocket)
-                continue
-            if msg_type == "say":
-                text = data.get("text", "")
-                await handle_say(connection_id, shade_id, text, websocket)
-                continue
-            # TODO: encounter message routing (Encounter Service)
-            await websocket.send_json(error("Unknown message type"))
+            try:
+                if isinstance(msg, WsJoin):
+                    await handle_join(connection_id, shade_id, name, websocket)
+                elif isinstance(msg, WsMove):
+                    await handle_move(connection_id, msg.to_room_id, websocket)
+                elif isinstance(msg, WsSay):
+                    await handle_say(connection_id, msg.text, websocket)
+            except WebSocketDisconnect:
+                raise
+            except Exception:
+                logger.exception("error handling %s for shade %s", msg.type, shade_id)
+                await websocket.send_json(error("Something went wrong"))
     except WebSocketDisconnect:
         pass
     finally:
-        conn = ws_state.get(connection_id)
-        if conn:
-            from app.ws.handlers import _remove_shade_from_room  # noqa: PLC0415
-            await _remove_shade_from_room(shade_id, conn["room_id"])
-        ws_state.unregister(connection_id)
+        # Shielded so presence cleanup still completes if this task is being cancelled.
+        with anyio.CancelScope(shield=True):
+            keepalive.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await keepalive
+            await handle_disconnect(connection_id, shade_id)

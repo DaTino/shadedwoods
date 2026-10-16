@@ -7,7 +7,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.session import get_db
 from app.schemas.auth import LoginRequest, TokenResponse
 from app.schemas.session import SessionUser
-from app.services.auth_service import authenticate_user, create_account, create_token_for_account, get_account_by_email
+from app.services.auth_service import (
+    authenticate_user,
+    create_account,
+    create_token_for_account,
+    get_account_by_email,
+)
 from app.core.security import decode_access_token
 from app.models.account import Account
 

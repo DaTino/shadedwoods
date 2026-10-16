@@ -1,7 +1,19 @@
 import { baseUrl } from '../env'
 
 const API_PREFIX = '/api/v1'
-let token = null
+// sessionStorage: survives a refresh, but each tab is its own session (and its own shade).
+const TOKEN_KEY = 'shadedwoods.token'
+
+let token = readStoredToken()
+let unauthorizedHandler = null
+
+function readStoredToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
 
 export function getToken() {
   return token
@@ -9,25 +21,41 @@ export function getToken() {
 
 export function setToken(t) {
   token = t
+  try {
+    sessionStorage.setItem(TOKEN_KEY, t)
+  } catch {
+    // storage unavailable (private mode etc.): token lives in memory only
+  }
 }
 
 export function clearToken() {
   token = null
+  try {
+    sessionStorage.removeItem(TOKEN_KEY)
+  } catch {
+    // ignore
+  }
 }
 
-async function request(path, options = {}) {
+/** Called when an authenticated request comes back 401 (session expired). */
+export function onUnauthorized(handler) {
+  unauthorizedHandler = handler
+}
+
+/**
+ * fetch wrapper. Options beyond fetch's:
+ *   redirectOn401 (default true) — clear the token and invoke the unauthorized handler on 401.
+ */
+async function request(path, { redirectOn401 = true, ...options } = {}) {
   const url = path.startsWith('http') ? path : `${baseUrl}${API_PREFIX}${path}`
   const headers = { ...options.headers }
   if (token) {
     headers.Authorization = `Bearer ${token}`
   }
   const res = await fetch(url, { ...options, headers })
-  if (res.status === 401) {
+  if (res.status === 401 && redirectOn401) {
     clearToken()
-    if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-      window.location.href = '/login'
-    }
-    throw new Error('Unauthorized')
+    unauthorizedHandler?.()
   }
   return res
 }
@@ -35,7 +63,8 @@ async function request(path, options = {}) {
 export async function checkSession() {
   if (!token) return false
   try {
-    const res = await request('/auth/me')
+    const res = await request('/auth/me', { redirectOn401: false })
+    if (res.status === 401) clearToken()
     return res.ok
   } catch {
     return false
@@ -43,14 +72,21 @@ export async function checkSession() {
 }
 
 export async function login(email, password) {
-  const res = await request('/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  })
+  let res
+  try {
+    res = await request('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+      redirectOn401: false,
+    })
+  } catch {
+    throw new Error("Couldn't reach the woods. Is the server running?")
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({}))
-    throw new Error(err.detail || 'Login failed')
+    const detail = typeof err.detail === 'string' ? err.detail : null
+    throw new Error(detail || (res.status === 422 ? 'Please enter a valid email.' : 'Login failed'))
   }
   const data = await res.json()
   setToken(data.access_token)
@@ -59,7 +95,9 @@ export async function login(email, password) {
 
 export async function logout() {
   try {
-    await request('/auth/logout', { method: 'POST' })
+    await request('/auth/logout', { method: 'POST', redirectOn401: false })
+  } catch {
+    // stateless JWT; nothing to undo server-side
   } finally {
     clearToken()
   }
@@ -71,4 +109,4 @@ export async function getMe() {
   return res.json()
 }
 
-export default { getToken, setToken, clearToken, checkSession, login, logout, getMe, request }
+export default { getToken, setToken, clearToken, onUnauthorized, checkSession, login, logout, getMe, request }

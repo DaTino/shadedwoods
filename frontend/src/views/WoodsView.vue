@@ -1,35 +1,60 @@
 <template>
-  <div class="woods-view">
-    <header class="woods-header">
-      <span>Shaded Woods</span>
-      <button @click="logout" class="logout-btn">Leave</button>
+  <div class="woods">
+    <header class="woods__header">
+      <span class="woods__brand">Shaded Woods</span>
+      <div class="woods__header-right">
+        <span class="status" :class="`status--${status}`" role="status">
+          <span class="status__dot" aria-hidden="true" />
+          {{ statusLabel }}
+        </span>
+        <button class="woods__leave" @click="logout">Leave</button>
+      </div>
     </header>
-    <main class="woods-main">
-      <div class="scene-wrap">
-        <div v-if="room" class="scene-shell">
-          <div class="scene-shell__scene">
-            <TheScene
-              :room="room"
-              :send-move="sendMove"
-            />
-          </div>
+
+    <main class="woods__main">
+      <div v-if="room" class="stage">
+        <div class="stage__scene">
+          <TheScene
+            :room="room"
+            :occupants="presence.length"
+            :can-move="canMove"
+            :send-move="sendMove"
+          />
           <ShadeOrbs
             :presence="presence"
+            :room-id="room.room_id"
             :messages="messages"
-            :my-shade-id="myShadeId"
+            :my-shade-id="me?.shade_id"
             :transition-state="transitionState"
-            :leaving-shade-ids="leavingShadeIds"
           />
-          <SceneChat :messages="messages" :send-say="sendSay" />
+          <Transition name="notice">
+            <div v-if="notice" :key="notice.id" class="notice" role="alert">{{ notice.text }}</div>
+          </Transition>
+          <Transition name="notice">
+            <div v-if="status === 'reconnecting'" class="notice notice--lost">
+              The path has gone dark… finding it again.
+            </div>
+          </Transition>
         </div>
-        <p v-else class="connecting">Connecting…</p>
+        <SceneChat
+          :messages="messages"
+          :room-id="room.room_id"
+          :my-shade-id="me?.shade_id"
+          :disabled="status !== 'open'"
+          :bounced="bounced"
+          :send-say="sendSay"
+        />
+      </div>
+      <div v-else class="woods__waiting">
+        <span class="woods__waiting-orb" aria-hidden="true" />
+        <p>{{ status === 'reconnecting' ? 'Finding the path…' : 'Stepping into the woods…' }}</p>
       </div>
     </main>
   </div>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, watch } from 'vue'
 import { useAuth } from '../composables/useAuth'
 import { useRealtime } from '../composables/useRealtime'
 import TheScene from '../components/TheScene.vue'
@@ -41,82 +66,206 @@ const {
   room,
   presence,
   messages,
+  me,
   transitionState,
-  myShadeId,
-  leavingShadeIds,
+  status,
+  notice,
+  bounced,
+  canMove,
   sendMove,
   sendSay,
   connect,
   disconnect,
 } = useRealtime()
 
-onMounted(() => {
-  connect()
+const statusLabel = computed(() => {
+  if (status.value === 'open') return me.value ? `You are ${me.value.name}` : 'Connected'
+  if (status.value === 'reconnecting') return 'Reconnecting…'
+  return 'Connecting…'
 })
 
-onUnmounted(() => {
-  disconnect()
+// Token rejected by the realtime gateway (e.g. expired): back to the gate.
+watch(status, (s) => {
+  if (s === 'unauthorized') logout()
 })
+
+onMounted(connect)
+onUnmounted(disconnect)
 </script>
 
 <style scoped>
-.woods-view {
-  min-height: 100vh;
+.woods {
+  height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
-  background: #1a1a1a;
-  color: #e0e0e0;
+  background: radial-gradient(ellipse at 50% 40%, #121a14 0%, var(--bg) 70%);
 }
-.woods-header {
+
+.woods__header {
+  flex: none;
+  height: var(--header-h);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 0.5rem 1rem;
-  border-bottom: 1px solid #333;
+  padding: 0 1.25rem;
+  border-bottom: 1px solid var(--line);
 }
-.logout-btn {
-  padding: 0.35rem 0.75rem;
-  background: transparent;
-  color: #aaa;
-  border: 1px solid #555;
-  border-radius: 4px;
-  cursor: pointer;
+.woods__brand {
+  font-size: 1.05rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-dim);
 }
-.logout-btn:hover {
-  color: #fff;
-  border-color: #777;
-}
-.woods-main {
-  flex: 1;
+.woods__header-right {
   display: flex;
-  min-height: 0;
+  align-items: center;
+  gap: 1rem;
 }
-.scene-wrap {
+.woods__leave {
+  padding: 0.35rem 0.9rem;
+  background: transparent;
+  color: var(--ink-dim);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+  transition: color 0.2s ease, border-color 0.2s ease;
+}
+.woods__leave:hover {
+  color: var(--ink);
+  border-color: var(--ink-faint);
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.85rem;
+  font-style: italic;
+  color: var(--ink-dim);
+}
+.status__dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--ink-faint);
+}
+.status--open .status__dot {
+  background: var(--moss-strong);
+  box-shadow: 0 0 8px var(--moss-strong);
+}
+.status--reconnecting .status__dot,
+.status--connecting .status__dot {
+  background: var(--amber);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+
+.woods__main {
   flex: 1;
+  min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 1rem;
 }
-.scene-shell {
+
+/* Scene is 3:2 to match the room art, as large as the viewport allows */
+.stage {
   position: relative;
+  width: min(100%, calc((100dvh - var(--header-h) - 2rem) * 1.5), 1500px);
+  aspect-ratio: 3 / 2;
+}
+.stage__scene {
+  position: absolute;
+  inset: 0;
+}
+
+.notice {
+  position: absolute;
+  top: 13%;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(80%, 28rem);
+  padding: 0.45rem 1rem;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 190, 150, 0.35);
+  background: rgba(20, 12, 8, 0.82);
+  color: #f3d9c4;
+  font-size: 0.88rem;
+  text-align: center;
+  pointer-events: none;
+  backdrop-filter: blur(6px);
+  z-index: 5;
+}
+.notice--lost {
+  top: 45%;
+  border-color: var(--line);
+  color: var(--ink-dim);
+  font-style: italic;
+}
+.notice-enter-active,
+.notice-leave-active {
+  transition: opacity 0.3s ease, transform 0.3s ease;
+}
+.notice-enter-from,
+.notice-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -6px);
+}
+
+.woods__waiting {
   display: flex;
+  flex-direction: column;
   align-items: center;
-  justify-content: center;
-  min-height: 200px;
-  background-color: #1a1a1a;
+  gap: 1rem;
+  color: var(--ink-dim);
+  font-style: italic;
 }
-.scene-shell__scene {
-  position: relative;
-  z-index: 0;
+.woods__waiting-orb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #c0ffda;
+  box-shadow: 0 0 24px #c0ffda;
+  animation: pulse 1.6s ease-in-out infinite;
 }
-.scene-shell :deep(.shade-orbs) {
-  z-index: 1;
+
+@keyframes pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
 }
-.scene-shell :deep(.scene-chat) {
-  z-index: 2;
-}
-.connecting {
-  color: #888;
+
+@media (max-width: 720px) {
+  .woods__header {
+    padding: 0 0.75rem;
+  }
+  .woods__brand {
+    font-size: 0.85rem;
+  }
+  .woods__main {
+    padding: 0;
+    align-items: stretch;
+  }
+  .stage {
+    width: 100%;
+    aspect-ratio: auto;
+    display: flex;
+    flex-direction: column;
+  }
+  .stage__scene {
+    position: relative;
+    flex: none;
+    aspect-ratio: 3 / 2;
+  }
+  .notice {
+    top: auto;
+    bottom: 0.75rem;
+  }
+  .notice--lost {
+    bottom: auto;
+    top: 40%;
+  }
 }
 </style>

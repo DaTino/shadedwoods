@@ -1,143 +1,131 @@
 <template>
-  <div class="shade-orbs">
+  <TransitionGroup tag="div" name="orb" class="shade-orbs" aria-hidden="true" :css="!pageHidden">
     <div
       v-for="orb in orbs"
       :key="orb.id"
-      class="shade-orb-shell"
-      :class="[
-        `shade-orb-shell--${orb.side}`,
-        { 'shade-orb-shell--fade-out': orb.fadeOut },
-      ]"
-      :style="{ top: `${orb.offset}%` }"
+      class="orb"
+      :class="[`orb--${orb.side}`, { 'orb--me': orb.isMe, 'orb--away': orb.away }]"
+      :style="{
+        left: `${orb.x}%`,
+        top: `${orb.y}%`,
+        '--orb-color': orb.color,
+        '--orb-delay': `${orb.delay}s`,
+      }"
     >
-      <div
-        class="shade-orb-core"
-        :class="{ 'shade-orb-core--speaking': orb.bubble }"
-        :style="{
-          background: orb.color,
-          boxShadow: `0 0 18px ${orb.color}`,
-        }"
-      />
-      <div
-        class="shade-orb-flame"
-        :style="{
-          background: orb.flame,
-          animationDelay: `${orb.delay}s`,
-        }"
-      />
-      <div
-        v-if="orb.bubble"
-        class="shade-orb-bubble"
-        :style="{
-          opacity: orb.bubbleOpacity,
-          borderColor: orb.color,
-        }"
-      >
+      <div class="orb__flame" />
+      <div class="orb__core" :class="{ 'orb__core--speaking': orb.bubble }" />
+      <div class="orb__name">{{ orb.name }}<span v-if="orb.isMe" class="orb__you"> · you</span></div>
+      <div v-if="orb.bubble" class="orb__bubble" :style="{ opacity: orb.bubbleOpacity }">
         {{ orb.bubble }}
       </div>
     </div>
-  </div>
+  </TransitionGroup>
 </template>
 
 <script setup>
-import { computed, ref, onMounted, onUnmounted } from 'vue'
-import { shadeColor } from '../utils/colors'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useNow } from '../composables/useNow'
+import { hashString, shadeColor } from '../utils/colors'
 
 const props = defineProps({
-  presence: { type: Array, default: () => [] },
+  presence: { type: Array, default: () => [] }, // [{ shade_id, name }]
+  roomId: { type: String, default: null },
   messages: { type: Array, default: () => [] },
   myShadeId: { type: String, default: null },
   transitionState: { type: String, default: null },
-  leavingShadeIds: { type: Array, default: () => [] },
 })
 
-const now = ref(Date.now())
-let timer = null
-
-onMounted(() => {
-  if (!timer) {
-    timer = setInterval(() => {
-      now.value = Date.now()
-    }, 1000)
-  }
-})
-
-onUnmounted(() => {
-  if (timer) {
-    clearInterval(timer)
-    timer = null
-  }
-})
-
+const now = useNow()
 const BUBBLE_MS = 6000
 
-const orbs = computed(() => {
-  const pres = props.presence || []
-  const leaving = props.leavingShadeIds || []
-  const list = [...pres]
-  leaving.forEach((id) => {
-    if (!list.includes(id)) list.push(id)
-  })
-  const msgs = props.messages || []
-  const myId = props.myShadeId
-  const trans = props.transitionState
-  return list.map((id, index) => {
-    const side = index % 2 === 0 ? 'left' : 'right'
-    const slot = Math.floor(index / 2)
-    const offset = 35 + slot * 15 // percentage from top
-    const color = shadeColor(id)
-    const flame = flameGradient(color)
-    const delay = (index % 5) * 0.15
-    const isMeLeaving = myId && id === myId && trans === 'out'
-    const isOtherLeaving = leaving.includes(id)
-    const fadeOut = isMeLeaving || isOtherLeaving
+// Hidden tabs pause requestAnimationFrame, which would leave departed orbs stuck mid-transition
+// until the tab is shown again; skip the animation while hidden.
+const pageHidden = ref(document.hidden)
+const onVisibilityChange = () => {
+  pageHidden.value = document.hidden
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisibilityChange))
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisibilityChange))
 
-    // Find latest recent message for this shade within BUBBLE_MS
-    let latestText = null
-    let age = 0
-    for (let i = msgs.length - 1; i >= 0; i -= 1) {
-      const m = msgs[i]
-      if (!m || m.shade_id !== id || !m.ts) continue
-      const ts = Date.parse(m.ts)
-      if (Number.isNaN(ts)) continue
-      const diff = now.value - ts
-      if (diff > BUBBLE_MS || diff < 0) continue
-      latestText = m.text
-      age = diff
-      break
-    }
+// Slots alternate left/right of the chat column; within a side, an inner column of 5 rows
+// (filled from the middle outwards) then a staggered outer column. 20 slots = room capacity.
+const ROWS = [55, 43, 66, 33, 75]
+const INNER_X = 19
+const OUTER_X = 11
+const OUTER_Y_OFFSET = 5
 
-    let bubble = null
-    let bubbleOpacity = 0
-    if (latestText) {
-      bubble = latestText
-      const ratio = Math.max(0, Math.min(age / BUBBLE_MS, 1))
-      bubbleOpacity = 1 - ratio
-    }
-
-    return { id, side, offset, color, flame, delay, bubble, bubbleOpacity, fadeOut }
-  })
-})
-
-function hexToRgb(hex) {
-  if (!hex) return { r: 255, g: 255, b: 255 }
-  const clean = hex.replace('#', '')
-  if (clean.length !== 6) return { r: 255, g: 255, b: 255 }
-  const r = parseInt(clean.slice(0, 2), 16)
-  const g = parseInt(clean.slice(2, 4), 16)
-  const b = parseInt(clean.slice(4, 6), 16)
-  return { r, g, b }
+function slotPosition(slot) {
+  const side = slot % 2 === 0 ? 'left' : 'right'
+  const k = Math.floor(slot / 2) % (ROWS.length * 2)
+  const outer = k >= ROWS.length
+  const xFromEdge = outer ? OUTER_X : INNER_X
+  return {
+    side,
+    x: side === 'left' ? xFromEdge : 100 - xFromEdge,
+    y: ROWS[k % ROWS.length] + (outer ? OUTER_Y_OFFSET : 0),
+  }
 }
 
-function flameGradient(color) {
-  const { r, g, b } = hexToRgb(color)
-  return `linear-gradient(
-    to top,
-    rgba(${r}, ${g}, ${b}, 0.9) 0%,
-    rgba(${r}, ${g}, ${b}, 0.4) 40%,
-    rgba(${r}, ${g}, ${b}, 0.0) 100%
-  )`
+// Sticky slot per shade so nobody jumps when others come and go; a new room starts fresh.
+const slots = ref({})
+watch(
+  [() => props.presence.map((p) => p.shade_id), () => props.roomId],
+  ([ids, roomId], [, prevRoomId] = []) => {
+    const kept = roomId === prevRoomId ? slots.value : {}
+    const next = {}
+    const used = new Set()
+    ids.forEach((id) => {
+      if (id in kept) {
+        next[id] = kept[id]
+        used.add(next[id])
+      }
+    })
+    let free = 0
+    ids.forEach((id) => {
+      if (id in next) return
+      while (used.has(free)) free += 1
+      next[id] = free
+      used.add(free)
+    })
+    slots.value = next
+  },
+  { immediate: true },
+)
+
+function latestBubble(id) {
+  for (let i = props.messages.length - 1; i >= 0; i -= 1) {
+    const m = props.messages[i]
+    if (m.shade_id !== id) continue
+    const age = now.value - Date.parse(m.ts)
+    if (Number.isNaN(age) || age > BUBBLE_MS) return null
+    return { text: m.text, opacity: 1 - Math.max(0, age) / BUBBLE_MS }
+  }
+  return null
 }
+
+const orbs = computed(() =>
+  props.presence.map((p) => {
+    const id = p.shade_id
+    const { side, x, y } = slotPosition(slots.value[id] ?? 0)
+    const h = hashString(id)
+    const isMe = id === props.myShadeId
+    const bubble = latestBubble(id)
+    return {
+      id,
+      name: p.name,
+      side,
+      // a little organic jitter, stable per shade
+      x: x + ((h % 7) - 3) * 0.4,
+      y: y + (((h >> 3) % 7) - 3) * 0.4,
+      color: shadeColor(id),
+      delay: (h % 10) * 0.3,
+      isMe,
+      away: isMe && props.transitionState === 'out',
+      bubble: bubble?.text ?? null,
+      bubbleOpacity: bubble?.opacity ?? 0,
+    }
+  }),
+)
 </script>
 
 <style scoped>
@@ -147,107 +135,132 @@ function flameGradient(color) {
   pointer-events: none;
 }
 
-.shade-orb-shell {
+.orb {
   position: absolute;
   width: 26px;
   height: 26px;
-  transform-origin: center bottom;
+  margin: -13px 0 0 -13px;
+  transition: opacity 0.28s ease-out;
 }
-
-.shade-orb-shell--left {
-  left: 10%;
-}
-
-.shade-orb-shell--right {
-  right: 10%;
-}
-
-.shade-orb-shell--fade-out {
+.orb--away {
   opacity: 0;
-  transition: opacity 0.28s ease-out;
-}
-.shade-orb-shell:not(.shade-orb-shell--fade-out) {
-  transition: opacity 0.28s ease-out;
 }
 
-.shade-orb-core {
+.orb-enter-active,
+.orb-leave-active {
+  transition: opacity 0.6s ease, transform 0.6s ease;
+}
+.orb-enter-from,
+.orb-leave-to {
+  opacity: 0;
+  transform: translateY(8px) scale(0.85);
+}
+
+.orb__core {
+  position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 999px;
-  animation: shade-bob 3s ease-in-out infinite;
+  border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #fff 0%, var(--orb-color) 45%, color-mix(in srgb, var(--orb-color) 60%, #000) 100%);
+  box-shadow: 0 0 18px var(--orb-color), 0 0 42px color-mix(in srgb, var(--orb-color) 35%, transparent);
+  animation: orb-bob 3.2s ease-in-out infinite;
+  animation-delay: calc(var(--orb-delay) * -1);
+}
+.orb--me .orb__core {
+  outline: 1.5px solid color-mix(in srgb, var(--orb-color) 70%, transparent);
+  outline-offset: 4px;
+}
+.orb__core--speaking {
+  animation: orb-bob 3.2s ease-in-out infinite, orb-flare 0.8s ease-out;
 }
 
-.shade-orb-core--speaking {
-  animation: shade-bob 3s ease-in-out infinite, shade-flare 0.8s ease-out;
-}
-
-.shade-orb-flame {
+.orb__flame {
   position: absolute;
   bottom: 50%;
   left: 50%;
-  transform: translateX(-50%);
   width: 60%;
   height: 160%;
-  border-radius: 999px;
-  opacity: 0.7;
+  border-radius: 50%;
+  background: linear-gradient(
+    to top,
+    color-mix(in srgb, var(--orb-color) 90%, transparent) 0%,
+    color-mix(in srgb, var(--orb-color) 40%, transparent) 40%,
+    transparent 100%
+  );
   filter: blur(1px);
-  pointer-events: none;
-  animation: shade-flame 1.2s ease-in-out infinite alternate;
+  animation: orb-flame 1.2s ease-in-out infinite alternate;
+  animation-delay: calc(var(--orb-delay) * -1);
 }
 
-.shade-orb-bubble {
+.orb__name {
   position: absolute;
-  bottom: 110%;
+  top: calc(100% + 10px);
   left: 50%;
   transform: translateX(-50%);
-  max-width: 160px;
-  padding: 0.2rem 0.4rem;
-  border-radius: 999px;
-  border: 1px solid rgba(255, 255, 255, 0.6);
-  background: rgba(10, 10, 10, 0.9);
-  color: #f5f5f5;
-  font-size: 0.75rem;
+  white-space: nowrap;
+  font-size: 0.72rem;
+  letter-spacing: 0.03em;
+  color: color-mix(in srgb, var(--orb-color) 75%, #fff);
+  opacity: 0.8;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.orb__you {
+  opacity: 0.7;
+  font-style: italic;
+}
+
+.orb__bubble {
+  position: absolute;
+  bottom: calc(100% + 26px);
+  max-width: 200px;
+  padding: 0.25rem 0.6rem;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--orb-color) 50%, transparent);
+  background: rgba(8, 12, 9, 0.85);
+  color: var(--ink);
+  font-size: 0.78rem;
+  line-height: 1.3;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
-  pointer-events: none;
+  transition: opacity 1s linear;
+}
+.orb--left .orb__bubble {
+  left: -8px;
+}
+.orb--right .orb__bubble {
+  right: -8px;
 }
 
-@keyframes shade-bob {
-  0%,
-  100% {
-    transform: translateY(-4px);
-  }
-  50% {
-    transform: translateY(4px);
-  }
+@keyframes orb-bob {
+  0%, 100% { transform: translateY(-4px); }
+  50% { transform: translateY(4px); }
 }
 
-@keyframes shade-flame {
-  0% {
-    transform: translateX(-50%) scaleY(0.9) scaleX(0.9);
-    opacity: 0.6;
-  }
-  50% {
-    transform: translateX(-50%) scaleY(1.1) scaleX(1.0);
-    opacity: 0.8;
-  }
-  100% {
-    transform: translateX(-50%) scaleY(1.2) scaleX(0.95);
-    opacity: 0.5;
-  }
+@keyframes orb-flame {
+  0% { transform: translateX(-50%) scaleY(0.9) scaleX(0.9); opacity: 0.6; }
+  50% { transform: translateX(-50%) scaleY(1.1) scaleX(1); opacity: 0.8; }
+  100% { transform: translateX(-50%) scaleY(1.2) scaleX(0.95); opacity: 0.5; }
 }
 
-@keyframes shade-flare {
-  0% {
-    filter: brightness(1);
+@keyframes orb-flare {
+  0% { filter: brightness(1); }
+  50% { filter: brightness(1.6); }
+  100% { filter: brightness(1); }
+}
+
+@media (max-width: 720px) {
+  .orb {
+    width: 18px;
+    height: 18px;
+    margin: -9px 0 0 -9px;
   }
-  50% {
-    filter: brightness(1.5);
+  .orb:not(.orb--me) .orb__name {
+    display: none;
   }
-  100% {
-    filter: brightness(1);
+  .orb__bubble {
+    max-width: 120px;
+    bottom: calc(100% + 18px);
   }
 }
 </style>
-

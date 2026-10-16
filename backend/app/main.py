@@ -5,22 +5,29 @@ Run with uvicorn:
 Or from backend dir:
   python -m app.main
 """
+import logging
 from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI
 
 from app.api.v1.router import router as api_v1_router
-from app.core.config import settings
+from app.core.config import DEFAULT_SECRET_KEY, settings
 from app.db.init_db import init_db
 from app.db.session import async_engine
-from app.redis_client.client import get_redis, close_redis
+from app.redis_client.client import close_redis
+from app.services import presence_service
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Create DB tables and Redis connection on startup; close on shutdown."""
+    """Create DB tables and clear stale presence on startup; close DB and Redis on shutdown."""
+    if settings.secret_key == DEFAULT_SECRET_KEY:
+        logger.warning("SECRET_KEY is the built-in default; set a real one outside local dev.")
     await init_db()
+    await presence_service.reset_all()
     yield
     await async_engine.dispose()
     await close_redis()

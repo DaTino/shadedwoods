@@ -1,17 +1,15 @@
 [project]
 name = "backend"
 version = "0.1.0"
-description = "Add your description here"
+description = "Shaded Woods backend: FastAPI API + WebSocket gateway"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "asyncpg>=0.31.0",
+    "bcrypt>=4.0.0",
     "fastapi>=0.133.1",
-    "httpx>=0.28.1",
-    "passlib[bcrypt]>=1.7.4",
     "pydantic[email]>=2.12.5",
     "pydantic-settings>=2.13.1",
-    "pytest>=9.0.2",
     "python-dotenv>=1.2.1",
     "python-jose[cryptography]>=3.5.0",
     "redis>=7.2.1",
@@ -21,6 +19,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "httpx>=0.28.1",
     "pytest>=9.0.2",
     "pytest-asyncio>=1.3.0",
 ]

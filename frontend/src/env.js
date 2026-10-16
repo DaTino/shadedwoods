@@ -1,7 +1,11 @@
 /**
- * Base URLs for API and WebSocket. In dev, Vite proxy handles /api and /ws.
+ * Base URLs for API and WebSocket. In dev, the Vite proxy handles /api and /ws,
+ * so these only need setting when the backend is served from another origin.
  */
-const baseUrl = import.meta.env.VITE_API_URL || ''
-const wsUrl = import.meta.env.VITE_WS_URL || (typeof location !== 'undefined' ? `${location.protocol === 'https:' ? 'wss:' : 'ws:'}//${location.host}` : 'ws://localhost:5173')
+export const baseUrl = import.meta.env.VITE_API_URL || ''
 
-export { baseUrl, wsUrl }
+export function wsBaseUrl() {
+  if (import.meta.env.VITE_WS_URL) return import.meta.env.VITE_WS_URL
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  return `${proto}//${window.location.host}`
+}

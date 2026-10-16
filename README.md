@@ -4,13 +4,13 @@ Ambient, anonymous, place-based social experience. Users enter as ephemeral "sha
 
 ## MVP stack
 
-- **Backend:** Python 3.11+, FastAPI, PostgreSQL (async), Redis
+- **Backend:** Python 3.12+, FastAPI, PostgreSQL (async), Redis
 - **Frontend:** Vue 3, Vite
 
 ## Prerequisites
 
 - Docker + Docker Compose
-- (Optional) Python 3.11+ and Node.js 18+ if you want to run services without Docker
+- (Optional) Python 3.12+ with [uv](https://docs.astral.sh/uv/), and Node.js 18+, if you want to run services without Docker
 
 ## Run with Docker Compose (recommended)
 
@@ -45,17 +45,26 @@ docker compose down
 ### Backend
 
 ```bash
+docker compose up -d db redis   # or run Postgres + Redis yourself
 cd backend
-python -m venv .venv
-.venv\Scripts\activate   # Windows
-# source .venv/bin/activate  # macOS/Linux
-pip install -r requirements.txt
+uv sync
 cp .env.example .env
 # Edit .env: DATABASE_URL, REDIS_URL, SECRET_KEY
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uv run uvicorn app.main:app --reload --port 8000
 ```
 
+(Without uv: create and activate a venv, `pip install -r requirements.txt`, then run `uvicorn` the same way.)
+
 Tables are created on startup. No Alembic for MVP.
+
+Run the tests (needs Postgres + Redis; uses a separate `shaded_woods_test` DB and Redis DB 15):
+
+```bash
+cd backend
+uv run pytest
+```
+
+See `backend/README.md` for the WebSocket protocol and how presence works.
 
 - **API**: http://localhost:8000
 - **Docs**: http://localhost:8000/docs
@@ -85,7 +94,11 @@ VITE_BACKEND_WS_ORIGIN=ws://localhost:8000
 2. Start backend (via Docker or `uvicorn app.main:app --reload --port 8000`).
 3. Start frontend (via Docker or `npm run dev`).
 4. Open http://localhost:5173 → Login. Use any email and password (first time creates an account).
-5. You enter the woods: one clearing, exits to move, sidebar with presence and chat. Open another tab and log in with another account to see presence and chat.
+5. You enter the woods as a shade with a one-visit name. Walk by clicking the glowing paths at the scene's edges, the compass, or arrow keys / WASD; press Enter to chat. Open another tab and log in with another account to see presence and chat (each tab is its own session; refreshing keeps you logged in).
+
+## Room art
+
+Full-size PNG masters live in `art/rooms/`; the app serves compressed WebP copies from `frontend/public/rooms/`. See `frontend/public/rooms/README.md` to add or replace a room image.
 
 ## Project docs
 

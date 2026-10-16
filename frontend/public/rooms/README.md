@@ -1,6 +1,6 @@
 # Room background images
 
-Drop one image per room here. The app loads them by **room id** (file name without extension).
+The app loads one image per room by **room id**: `/rooms/{room_id}.webp`.
 
 | Room id      | Room name        |
 |-------------|------------------|
@@ -14,5 +14,11 @@ Drop one image per room here. The app loads them by **room id** (file name witho
 | clearing_8  | Veilwood         |
 | clearing_9  | Dimwater Reach   |
 
-**Naming:** `clearing_1.png`, `clearing_2.png`, … `clearing_9.png`  
-The app looks for `.png` in this folder. If a file is missing for a room, the default dark background is used.
+**Don't edit the `.webp` files by hand.** The full-size PNG masters live in `art/rooms/` at the repo root.
+To add or replace a room image, drop `clearing_N.png` there (3:2 aspect, e.g. 1536×1024, matches the scene) and run from the repo root:
+
+```bash
+uv run --no-project --with pillow python scripts/convert_room_images.py
+```
+
+That writes `clearing_N.webp` here (~150–200 KB instead of ~2.5 MB). If a room has no image, the scene falls back to `/clearing-bg.svg`.
