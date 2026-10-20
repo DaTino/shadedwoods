@@ -106,3 +106,4 @@ Full-size PNG masters live in `art/rooms/`; the app serves compressed WebP copie
 - `shaded_woods_boundaries.md` — Service boundaries
 - `shaded_woods_c4.md` — C4 context and containers
 - `mvp_plan.md` — MVP implementation plan
+- `shaded_woods_paths_design.md` — Exploration: procedurally generated woods between the clearings (prototype at `/prototype/paths`)

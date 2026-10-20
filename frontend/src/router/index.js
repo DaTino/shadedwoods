@@ -8,6 +8,8 @@ const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: LoginView },
     { path: '/', name: 'woods', component: WoodsView, meta: { requiresAuth: true } },
+    // Prototype of walking the woods between clearings (no login; not linked from the app yet)
+    { path: '/prototype/paths', name: 'paths-prototype', component: () => import('../prototype/paths/PathsPrototype.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })
