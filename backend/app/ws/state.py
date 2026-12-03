@@ -1,4 +1,8 @@
-"""In-memory connection registry: connection_id -> { shade_id, name, room_id, ws }. Single-process MVP."""
+"""In-memory connection registry: connection_id -> { shade_id, name, room_id, ws }. Single-process MVP.
+
+room_id is None while a shade is on the paths between clearings (woods clients only); trip then holds
+{"from": room_id or None, "at": datetime} until it arrives somewhere.
+"""
 # TODO: Redis-backed connection registry for multi-instance scaling.
 import uuid
 from typing import Any
@@ -14,7 +18,7 @@ def make_connection_id() -> str:
     return str(uuid.uuid4())
 
 
-def register(connection_id: str, shade_id: str, name: str, account_id: str, room_id: str, ws: Any) -> ConnState:
+def register(connection_id: str, shade_id: str, name: str, account_id: str, room_id: str | None, ws: Any) -> ConnState:
     conn: ConnState = {
         "connection_id": connection_id,
         "shade_id": shade_id,
@@ -23,6 +27,10 @@ def register(connection_id: str, shade_id: str, name: str, account_id: str, room
         "room_id": room_id,
         "ws": ws,
         "last_move_at": None,
+        "entered_at": None,  # when the shade arrived in room_id
+        "trip": None,  # {"from", "at"} while on the paths
+        "woods": False,  # a 2.5D woods client (gets welcome and occupancy)
+        "resume_token": None,
         "msg_count": 0,
         "last_msg_reset_at": None,
         "blocked": {},  # shade_id -> account_id this session has blocked
@@ -40,14 +48,18 @@ def get(connection_id: str) -> ConnState | None:
 
 
 def get_connections_in_room(room_id: str) -> list[ConnState]:
-    return [c for c in _connections.values() if c.get("room_id") == room_id]
+    return [c for c in _connections.values() if room_id is not None and c.get("room_id") == room_id]
+
+
+def all_connections() -> list[ConnState]:
+    return list(_connections.values())
 
 
 def blocks_account(conn: ConnState, account_id: str | None) -> bool:
     return account_id is not None and account_id in conn["blocked"].values()
 
 
-def set_room(connection_id: str, room_id: str) -> None:
+def set_room(connection_id: str, room_id: str | None) -> None:
     c = _connections.get(connection_id)
     if c:
         c["room_id"] = room_id

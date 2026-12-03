@@ -1,0 +1,25 @@
+<template>
+  <TwilightWoods :seed="seed" spawn="clearing_1" :make-company="makeCompany" :my-name="myName" demo @regrow="regrow" />
+</template>
+
+<script setup>
+// The woods offline, with simulated spirits: try any seed without a server or an account.
+import { ref } from 'vue'
+import TwilightWoods from '../woods/TwilightWoods.vue'
+import { createDemoCompany } from '../woods/company.js'
+
+const seed = ref(new URLSearchParams(window.location.search).get('seed') || new Date().toISOString().slice(0, 10))
+const adjectives = ['Pale', 'Ash', 'Dim', 'Quiet', 'Faint', 'Misty', 'Gloam', 'Still', 'Wan', 'Hushed']
+const nouns = ['Moth', 'Wren', 'Owl', 'Hare', 'Heron', 'Lantern', 'Ember', 'Reed', 'Wisp', 'Candle']
+const pick = (list) => list[Math.floor(Math.random() * list.length)]
+const myName = `${pick(adjectives)} ${pick(nouns)}`
+
+const makeCompany = (world) => createDemoCompany(world, seed.value)
+
+function regrow(next) {
+  seed.value = next
+  const url = new URL(window.location.href)
+  url.searchParams.set('seed', next)
+  window.history.replaceState(null, '', url)
+}
+</script>

@@ -13,11 +13,24 @@ from sqlalchemy import select
 from app.core.security import decode_access_token
 from app.db.session import AsyncSessionLocal
 from app.models.account import Account
-from app.schemas.ws import CLIENT_MESSAGE_TYPES, ClientMessage, WsBlock, WsJoin, WsMove, WsSay, WsUnblock, error
-from app.services import moderation_service, presence_service
+from app.schemas.ws import (
+    CLIENT_MESSAGE_TYPES,
+    ClientMessage,
+    WsArrive,
+    WsBlock,
+    WsDepart,
+    WsJoin,
+    WsMove,
+    WsSay,
+    WsUnblock,
+    error,
+)
+from app.services import moderation_service, presence_service, woods_service
 from app.services.persona_service import generate_shade_name
 from app.ws.handlers import (
+    handle_arrive,
     handle_block,
+    handle_depart,
     handle_disconnect,
     handle_join,
     handle_move,
@@ -76,6 +89,7 @@ async def websocket_endpoint(
     shade_id = uuid.uuid4().hex[:8]
     name = generate_shade_name()
     connection_id = uuid.uuid4().hex
+    resume_token = woods_service.new_resume_token()  # only this client learns it (in its welcome)
     keepalive = asyncio.create_task(_keep_presence_alive(shade_id))
 
     try:
@@ -98,7 +112,20 @@ async def websocket_endpoint(
                 continue
             try:
                 if isinstance(msg, WsJoin):
-                    await handle_join(connection_id, shade_id, name, account.id, websocket)
+                    await handle_join(
+                        connection_id,
+                        shade_id,
+                        name,
+                        account.id,
+                        websocket,
+                        woods=msg.woods,
+                        resume=msg.resume,
+                        resume_token=resume_token,
+                    )
+                elif isinstance(msg, WsDepart):
+                    await handle_depart(connection_id, websocket)
+                elif isinstance(msg, WsArrive):
+                    await handle_arrive(connection_id, msg.room_id, websocket)
                 elif isinstance(msg, WsMove):
                     await handle_move(connection_id, msg.to_room_id, websocket)
                 elif isinstance(msg, WsSay):

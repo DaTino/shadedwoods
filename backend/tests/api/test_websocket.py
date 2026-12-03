@@ -99,7 +99,7 @@ def test_spawn_skips_full_initial_room(connect, monkeypatch):
 
 # ---- movement ----
 
-def test_ws_move_to_adjacent_room(connect):
+def test_ws_move_to_adjacent_room(connect, instant_travel):
     with connect("mover@test.example") as ws:
         join(ws)
         ws.send_json({"type": "move", "to_room_id": "clearing_2"})
@@ -115,7 +115,7 @@ def test_ws_move_to_non_adjacent_room_is_blocked(connect):
         assert err["code"] == "move_blocked"
 
 
-def test_ws_move_cooldown(connect):
+def test_ws_move_cooldown(connect, instant_travel):
     with connect("hasty@test.example") as ws:
         join(ws)
         ws.send_json({"type": "move", "to_room_id": "clearing_2"})
@@ -124,7 +124,7 @@ def test_ws_move_cooldown(connect):
         assert recv(ws, "error")["code"] == "move_too_fast"
 
 
-def test_ws_move_updates_both_rooms(connect):
+def test_ws_move_updates_both_rooms(connect, instant_travel):
     with connect("watcher@test.example") as ws1, connect("leaver@test.example") as ws2:
         watcher = join(ws1)
         join(ws2)
@@ -135,7 +135,7 @@ def test_ws_move_updates_both_rooms(connect):
         assert presence_ids(recv(ws1, "presence_update")) == [watcher["my_shade_id"]]
 
 
-def test_ws_move_to_full_clearing_returns_error(connect, monkeypatch):
+def test_ws_move_to_full_clearing_returns_error(connect, monkeypatch, instant_travel):
     """When destination clearing is at capacity, move returns an error."""
     set_capacity(monkeypatch, "clearing_2", 1)
     with connect("cap1@test.example") as ws1, connect("cap2@test.example") as ws2:
@@ -148,6 +148,16 @@ def test_ws_move_to_full_clearing_returns_error(connect, monkeypatch):
         err = recv(ws2, "error")
         assert err["code"] == "move_blocked"
         assert "full" in err["message"]
+
+
+def test_ws_move_takes_as_long_as_walking(connect):
+    """The classic hop is no faster than walking the woods: you must have been here long enough."""
+    with connect("sprinter@test.example") as ws:
+        join(ws)
+        ws.send_json({"type": "move", "to_room_id": "clearing_2"})
+        err = recv(ws, "error")
+        assert err["code"] == "move_too_fast"
+        assert 3 < err["retry_after"] <= 5
 
 
 # ---- chat ----

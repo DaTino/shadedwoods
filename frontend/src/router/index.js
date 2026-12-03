@@ -1,13 +1,18 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import apiClient from '../api/client'
 import LoginView from '../views/LoginView.vue'
-import WoodsView from '../views/WoodsView.vue'
 
 const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: LoginView },
-    { path: '/', name: 'woods', component: WoodsView, meta: { requiresAuth: true } },
+    // The woods: 2.5D, roam freely, gather and talk in the clearings.
+    { path: '/', name: 'woods', component: () => import('../views/WoodsView.vue'), meta: { requiresAuth: true } },
+    // Kept for the record: the first clearing view (painted rooms, hop between neighbours).
+    { path: '/classic', name: 'classic', component: () => import('../classic/ClassicView.vue'), meta: { requiresAuth: true } },
+    // Prototypes, no login: the woods offline with simulated spirits, and the 2D lantern map.
+    { path: '/prototype/woods', name: 'woods-demo', component: () => import('../prototype/WoodsDemo.vue') },
+    { path: '/prototype/paths', name: 'paths-prototype', component: () => import('../prototype/paths/PathsPrototype.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

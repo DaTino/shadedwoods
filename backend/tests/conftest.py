@@ -107,3 +107,11 @@ def connect(client, login):
         return client.websocket_connect(f"/ws?{urlencode({'token': login(email)})}")
 
     return _connect
+
+
+@pytest.fixture
+def instant_travel(monkeypatch):
+    """Lift the walking-time floor between clearings (for tests about something else)."""
+    from app.services import woods_service
+
+    monkeypatch.setattr(woods_service, "min_travel_seconds", lambda from_room_id, to_room_id: 0.0)

@@ -1,0 +1,115 @@
+/**
+ * The forest floor as one pixel-art texture (Doom's "flats"): autumn leaf litter scattered with
+ * fallen rust and gold leaves, moss along the water, dry heath on the hill, worn paths, and a
+ * floor of its own for every clearing (lush moss, violet moss, worn earth, black soil, pebbles…).
+ */
+import { makeRng } from './map/rng.js'
+import { themeOf } from './clearings.js'
+import { PALETTE as P, rgb } from './palette.js'
+
+export const GROUND_PX = 3 // texels per world unit
+
+export function paintGround(woods, padding, { hill, ponds = [] } = {}) {
+  const rng = makeRng(`${woods.seed}/ground`)
+  const span = woods.size + padding * 2
+  const W = Math.ceil(span * GROUND_PX)
+  const img = new ImageData(W, W)
+  const d = img.data
+  const cache = new Map()
+  const put = (px, pz, hex) => {
+    if (px < 0 || pz < 0 || px >= W || pz >= W) return
+    if (!cache.has(hex)) cache.set(hex, rgb(hex))
+    const [r, g, b] = cache.get(hex)
+    const i = (pz * W + px) * 4
+    d[i] = r
+    d[i + 1] = g
+    d[i + 2] = b
+    d[i + 3] = 255
+  }
+  const toPx = (u) => Math.round((u + padding) * GROUND_PX)
+  const pick = (pal, t) => pal[Math.max(0, Math.min(pal.length - 1, Math.floor(t * pal.length)))]
+
+  // coarse random patches, bilinearly blended
+  const CELL = 7
+  const n = Math.ceil(span / CELL) + 2
+  const patches = Array.from({ length: n * n }, () => rng.next())
+  const patch = (u, v) => {
+    const gx = u / CELL
+    const gz = v / CELL
+    const ix = Math.floor(gx)
+    const iz = Math.floor(gz)
+    const fx = gx - ix
+    const fz = gz - iz
+    const at = (a, b) => patches[Math.min(n - 1, b) * n + Math.min(n - 1, a)]
+    return at(ix, iz) * (1 - fx) * (1 - fz) + at(ix + 1, iz) * fx * (1 - fz) + at(ix, iz + 1) * (1 - fx) * fz + at(ix + 1, iz + 1) * fx * fz
+  }
+
+  // leaf litter, with fallen leaves strewn through it
+  for (let pz = 0; pz < W; pz += 1) {
+    for (let px = 0; px < W; px += 1) {
+      const t = patch(px / GROUND_PX, pz / GROUND_PX) * 0.75 + rng.next() * 0.35
+      const leaf = rng.next()
+      put(px, pz, leaf < 0.07 ? pick(P.fallen, rng.next()) : pick(P.litter, t))
+    }
+  }
+
+  const disc = (cx, cz, radius, color, ragged = 0.12) => {
+    const r = radius * GROUND_PX
+    const x0 = toPx(cx)
+    const z0 = toPx(cz)
+    for (let dz = -Math.ceil(r); dz <= r; dz += 1) {
+      for (let dx = -Math.ceil(r); dx <= r; dx += 1) {
+        const dd = Math.hypot(dx, dz) / r
+        if (dd > 1 - ragged * rng.next()) continue
+        const c = typeof color === 'function' ? color(dd) : color
+        if (c) put(x0 + dx, z0 + dz, c)
+      }
+    }
+  }
+
+  // moss creeps along the stream; dry heath on the hill
+  for (let i = 0; i < woods.stream.points.length; i += 2) {
+    const [x, z] = woods.stream.points[i]
+    disc(x, z, woods.stream.width / 2 + 5, (dd) => (rng.next() < 1 - dd * 0.9 ? pick(P.moss, rng.next()) : null), 0.3)
+  }
+  if (hill) disc(hill.x, hill.z, hill.r * 0.7, (dd) => (rng.next() < 1.15 - dd ? pick(P.heath, (1 - dd) * 0.6 + rng.next() * 0.5) : null), 0.4)
+
+  // every clearing's own floor
+  for (const c of woods.clearings) {
+    const style = themeOf(c.id).ground
+    const pal = P.glade[style] || P.glade.moss
+    disc(c.x, c.z, c.r * 1.25, (dd) => {
+      if (dd > 0.85 && rng.next() < (dd - 0.85) * 5) return null // ragged edge into the litter
+      if (style === 'shore' || style === 'earth') return rng.next() < 0.12 ? pick(P.stone, rng.range(0.2, 0.8)) : pick(pal, rng.next())
+      if (style === 'thorn') return rng.next() < 0.1 ? pick(P.fallen, rng.next()) : pick(pal, rng.next())
+      if (style === 'goldleaf') return rng.next() < 0.14 ? pick(P.gold, rng.range(0.55, 1)) : pick(pal, (1 - dd) * 0.6 + rng.next() * 0.5)
+      return pick(pal, (1 - dd) * 0.7 + rng.next() * 0.45)
+    }, 0.15)
+  }
+  for (const l of woods.landmarks) disc(l.x, l.z, 3.2, () => pick(P.moss, rng.next() * 0.8), 0.3)
+
+  // paths and trails: worn earth, lighter down the middle
+  for (const e of woods.edges) {
+    const main = e.kind === 'path'
+    const half = main ? 1.9 : 1.3
+    const pal = main ? P.path : P.trail
+    for (let i = 0; i < e.points.length; i += 1) {
+      const [x, z] = e.points[i]
+      disc(x, z, half, (dd) => (rng.next() < 0.05 ? pick(P.fallen, rng.next()) : pick(pal, (1 - dd) * 0.8 + rng.next() * 0.45)), 0.25)
+    }
+  }
+
+  // ash under the fires, pebbles round the ponds, the stream bed
+  for (const c of woods.clearings) {
+    const focal = themeOf(c.id).focal
+    if (focal === 'whitefire' || focal === 'bluefire') disc(c.x, c.z, 1.5, () => (rng.next() < 0.5 ? '#120e16' : '#1b1520'), 0.3)
+  }
+  for (const p of ponds) disc(p.x, p.z, p.r + 1.4, (dd) => (dd > 0.7 ? pick(P.stone, rng.range(0.1, 0.6)) : P.streambed), 0.2)
+  for (const [x, z] of woods.stream.points) disc(x, z, woods.stream.width / 2 + 0.6, P.streambed, 0.05)
+
+  const canvas = document.createElement('canvas')
+  canvas.width = W
+  canvas.height = W
+  canvas.getContext('2d').putImageData(img, 0, 0)
+  return canvas
+}
