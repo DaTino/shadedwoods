@@ -7,11 +7,26 @@ from pydantic import BaseModel, Field, TypeAdapter
 # ---- Client -> Server ----
 class WsJoin(BaseModel):
     type: Literal["join"] = "join"
+    # The 2.5D woods client: gets a welcome (woods seed, resume token) and clearing occupancy.
+    woods: bool = False
+    # From the welcome of a connection that dropped: pick up where that shade was.
+    resume: str | None = Field(default=None, max_length=64)
 
 
 class WsMove(BaseModel):
     type: Literal["move"] = "move"
     to_room_id: str
+
+
+class WsDepart(BaseModel):
+    """Walked out of the clearing onto the paths."""
+    type: Literal["depart"] = "depart"
+
+
+class WsArrive(BaseModel):
+    """Walked into a clearing (or back into the one just left)."""
+    type: Literal["arrive"] = "arrive"
+    room_id: str = Field(min_length=1, max_length=64)
 
 
 class WsSay(BaseModel):
@@ -31,9 +46,9 @@ class WsUnblock(BaseModel):
 
 
 ClientMessage = TypeAdapter(
-    Annotated[Union[WsJoin, WsMove, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
+    Annotated[Union[WsJoin, WsMove, WsDepart, WsArrive, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
 )
-CLIENT_MESSAGE_TYPES = {"join", "move", "say", "block", "unblock"}
+CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "say", "block", "unblock"}
 
 
 # ---- Server -> Client ----
@@ -62,6 +77,28 @@ def room_snapshot(
     if move_cooldown_seconds is not None:
         out["move_cooldown_seconds"] = move_cooldown_seconds
     return out
+
+
+def welcome(shade_id: str, name: str, woods_seed: str, resume_token: str, rooms: dict[str, int]) -> dict:
+    """First word to a woods client: who you are tonight, which woods, and where people are gathered."""
+    return {
+        "type": "welcome",
+        "my_shade_id": shade_id,
+        "my_name": name,
+        "woods_seed": woods_seed,
+        "resume_token": resume_token,
+        "occupancy": rooms,
+    }
+
+
+def departed(from_room_id: str | None) -> dict:
+    """You're on the paths, in no clearing. from_room_id: where you came from (None if nowhere known)."""
+    return {"type": "departed", "from_room_id": from_room_id}
+
+
+def occupancy(rooms: dict[str, int]) -> dict:
+    """How many shades are in each clearing (batched; counts only)."""
+    return {"type": "occupancy", "rooms": rooms}
 
 
 def presence_update(presence: list[dict]) -> dict:

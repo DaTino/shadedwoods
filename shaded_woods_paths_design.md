@@ -1,7 +1,12 @@
 # Shaded Woods — The Woods Between (design)
 
-Status: **exploration**, branch `wandering-paths`. A playable prototype lives at `/prototype/paths`
-(see [Trying the prototype](#trying-the-prototype)). Nothing in the real app has changed yet.
+Status: **the main view**, branch `wandering-paths`. After login, `/` is the 2.5D, Doom-style
+twilight woods (§12), connected to the real server (§13). Also kept (see
+[Trying the prototypes](#trying-the-prototypes)):
+
+- `/prototype/woods`: the same woods offline, with simulated spirits.
+- `/prototype/paths`: the earlier top-down lantern map, now the 2.5D view's automap.
+- `/classic`: the first clearing view (painted rooms, hop between neighbours), for the record.
 
 ---
 
@@ -24,7 +29,9 @@ and art, never move.
 
 | Question | Decision | Why |
 |---|---|---|
-| How is the in-between shown? | **2D top-down now, 3D later.** Map data is renderer-agnostic world geometry. | 2D is quick to make beautiful, reads junctions and bridges clearly, and works on phones; the 3D POC can later consume the same map. |
+| How is the in-between shown? | ~~2D top-down now, 3D later.~~ **Now: 2.5D first person, Doom-style** (§12). The 2D lantern map stays as the automap. | Revised after the first prototype: the goal is a peaceful place to wander, and being *in* the woods does that better than looking down on them. The renderer-agnostic map made the switch cheap. |
+| How do you move? | **Free roam** between the trees; paths are the easy routes, not rails. | Wandering should feel free. Trunks, water and the woods' edge are the only limits. |
+| What happens at a clearing? | **Chat happens in the 3D clearing**, around a campfire. No mode switch, no exits. | Clearings are points of interest you may gather at if you wish; walking in or out *is* joining or leaving. |
 | Same woods for everyone? | **Shared, reshuffles daily.** Seed = the date (plus a server secret). | Shared lore and directions, but exploration doesn't go stale. |
 | Can you see others on the paths? | **Only as faint distant lights**, fuzzed by the server. | The woods feel inhabited without letting anyone watch where someone went (see §7). |
 | First deliverable | **This design + a playable prototype.** | Feel it before touching the app. |
@@ -243,24 +250,229 @@ Nothing in the protocol or server changes for 3D.
 | 4 | Moderation levers (§8) | Fogged/friction shades get a different woods |
 | 5 | 3D renderer option | Same map, walked in 3D |
 
-## Trying the prototype
+
+Phase 5 moved forward: the 2.5D view (§12) is now the primary direction, so the client work in phases 2–3 targets it.
+
+## 12. The 2.5D twilight woods
+
+The vision, restated: **an interesting setting where wandering is peaceful in itself, with points of
+interest (the clearings) where people can gather to talk if they want to.** The prototype at
+`/prototype/woods` builds that on the same generated map.
+
+**What it's like.** You arrive beside the still pool in Mossy Clearing. A few spirits drift around
+it, named and softly glowing, and their words float above them and collect in a small log at the
+bottom of the screen. Walk away and the chat fades out. You're in the woods in late autumn: pines
+stay dark green, but most trees are rust, amber, crimson or gold, and many are bare. Leaves cover the
+ground and the paths. The land rises and falls, and somewhere in the woods there is one larger hill.
+Look up and the sky is the real one.
+
+### The land
+
+- **Gentle elevation everywhere** (`terrain.js`): a low rolling height field, about ±1.3 units,
+  sampled on a 1-unit grid. The stream runs in its own channel, ponds sit in dished hollows, and
+  glades are levelled. Mossy Clearing and Fern Hollow sit in shallow bowls.
+- **One hill, Moonrise Knoll.** It goes in the largest open space away from clearings, the stream
+  and the edge, 12–14 units high and 50–90 across. The summit is open (a cairn, one bare tree,
+  boulders). The air clears as you climb, so from the top you can see out over the woods, and a
+  caption reads *the whole sky above, and the woods below*.
+- Tests check that the hill stays clear of the clearings, glades are level, the stream is lower than
+  its banks, there are no cliffs, and generation is deterministic.
+
+### The real sky
+
+- **Stars where they really are.** The sky is computed for an actual time and place in the Midwest
+  (Des Moines by default; Chicago, Minneapolis, St. Louis, Kansas City and Detroit in Tools). It uses
+  `astronomy-engine` for the Sun, Moon and planets and the Hipparcos catalogue (5,044 stars to
+  magnitude 6, via d3-celestial) for the stars. Star brightness follows magnitude and colour follows
+  B−V. Facing south at midnight in December you'll find Orion, Aldebaran and Sirius where they belong.
+- **The Moon** is in its real position and phase, with the lit edge turned towards the Sun. It is
+  drawn about 10× life size, as paintings do, with earthshine on the dark side. Its light silvers the
+  woods and leaves a glade on the water when it's up.
+- **Day and night follow the clock.** Sun altitude drives everything: day blue, civil twilight
+  purple, then indigo night. Ambient light, fog colour, sight distance, how many stars show (the
+  limiting magnitude falls with twilight and moonlight) and the Milky Way all follow from it.
+- Tools → Sky: **Live** (the default, real time), **Time-lapse** (a day in four minutes),
+  **Dawn / Noon / Dusk / Midnight**, and the place. The current time and moon phase are shown there.
+- Data and licences: `twilight/sky/SOURCES.md`. Rebuild the data with
+  `node scripts/build_sky_data.mjs <d3-celestial>/data`.
+
+### Clearings as events
+
+The paths are deliberately plain: dark leaf litter, a lantern-less path, your own small light. Each
+clearing breaks that up as a discovery with its own light, air, particles and set piece. Doom calls
+this sector lighting. Each clearing also has a pair of **gateway markers** where every path enters
+it. You know you've arrived before you see the centre.
+
+| Clearing | Set piece | Light and air | Gateway |
+|---|---|---|---|
+| Mossy Clearing | A still pool in a hollow of moss | Fireflies over the water | Boulders |
+| Fern Hollow | Glowing ferns in a sunken hollow ringed by roots | Green motes | Roots |
+| Twilight Grove | Two hooded figures waiting at the far end, blue flowers | Violet air, wisps | Hooded figures |
+| Stone Circle | Seven standing stones round a small white fire | Sparks rising | Standing stones |
+| Deep Shade | A cold blue fire under a vast black yew | Darkest air, blue wisps | Dead trees |
+| Bramble Edge | One lantern hanging in a wall of thorns | Rust leaves falling | Brambles |
+| Elder Boughhall | A giant golden elder on a floor of fallen gold | Gold leaves falling | Lanterns |
+| Veilwood | Trees in rows into the mist, veils, one lantern | Pale mist, motes | Poles (and tree avenues along the paths) |
+| Dimwater Reach | A pool with a lantern on the bank, reeds | Lantern light on the water, fireflies | Reeds |
+
+The first time you reach a clearing, its name and a line about it rise on screen, with a flash in
+its colour and a swell of its light. The fireside log's prompt changes to match ("Say something by
+the pool…", "…among the ferns…", "…by the cold fire…").
+
+Trail-end landmarks (stone, mushroom ring, hollow oak, shrine, log, well) stand where the trails end,
+with a caption when you reach them. Other travellers show up as faint uncoloured lights between
+distant trees (the §7 rules). Tab opens the automap: the 2D lantern map of everywhere you've walked.
+
+**How it's drawn, Doom-style:**
+
+- Rendered with Three.js into a low-resolution buffer (about 160–320 lines, adjustable) and upscaled
+  with hard pixels at a whole-number scale, with optional ordered dithering to a smaller palette.
+- **Trees, props and spirits are billboards** that turn only around the vertical axis to face you.
+  That is what makes it read as 2.5D. You can look up (about 77°, for the stars) and down; the
+  billboards stay upright, as in Doom's later engines.
+- **Diminishing light, in bands:** sky-driven ambient plus point lights (you, the fires and
+  lanterns), fading into the air with distance in visible steps. Fire, lanterns, runes, glowing caps
+  and spirits are self-lit pixels that shine through the dark. The ground is shaded by its slope
+  against the Moon (or Sun), so the hill and hollows read.
+- **Each clearing is a light zone.** Its tint, fog colour and sight distance blend in as you approach.
+- A clearing's light burns brighter and reaches further the more spirits are there, so you can tell
+  where people are gathered from afar, without a headcount.
+- **All art is procedural pixel art**, drawn in code in an autumn-twilight palette (`sprites.js`): no
+  asset files, and every sprite shares one light direction. Hand-drawn sprites could replace them
+  later.
+- The forest floor is one pixel texture painted from the map: leaf litter with fallen leaves, moss
+  along the stream, dry heath on the hill, each clearing's own floor, worn paths, ash under the fires,
+  pebbles round the ponds, and the stream bed.
+- Anything within arm's reach dissolves (dithered), so a fern at your feet never fills the screen.
+  Mist and veils are softly blended instead, because a dithered pattern that large reads as a
+  checkerboard.
+- Portrait phones get a wider field of view so you can still see around you.
+
+**Controls.** W/S or ↑/↓ walk, A/D or ←/→ turn, Q/E sidestep, Shift run. Drag with the mouse (or
+R/F, PageUp/PageDown) to look around and up. Tab or M opens the automap, and Enter talks while
+you're in a clearing. On touch, drag on the left side to walk and on the right side to look.
+
+**What changes in the design:**
+
+- **Travel validation (§6).** With free roam, a trip can cut through the trees, so the room graph's
+  path distance isn't a floor any more. Use the straight-line distance (blocked only by the stream
+  except at crossings) ÷ run speed as the minimum. It's simpler and still stops teleporting.
+- **Presence = being inside a glade.** Walking within a clearing's radius joins its room; walking out
+  leaves it. `depart`/`arrive` become implicit in position updates the client sends while it's near a
+  glade's edge. Nothing about positions inside the woods is stored (§7 stands).
+- **The paintings.** The current room paintings no longer have a role in this view. They could become
+  loading or "postcard" art, a gallery, or be retired.
+- **Room UI.** The orbs-and-chat overlay from today's app is replaced by spirits in the scene and the
+  fireside log. Block and report would hang off clicking a spirit.
+
+**Open questions for this direction:**
+
+1. **Art direction.** Keep the procedural sprites (consistent, zero assets, easy to vary) or
+   commission hand-drawn ones for the clearings' centrepieces?
+2. **Sound.** Fire crackle, stream, wind, footsteps, an owl. Probably the single biggest atmosphere
+   gain still missing.
+3. **Comfort and accessibility.** Head-bob is subtle; offer a setting to turn it off. Consider
+   click-to-walk for people who find first-person movement hard, and a text description of the
+   current place for screen readers.
+4. **Phones.** Drag-to-walk works; a proper on-screen stick may feel better. Test on real devices.
+5. **Performance.** About 3,400 sprites (3,250 of them trees) render in one instanced draw. Fine on desktop; check on
+   low-end phones and drop the pixel count if needed. The woods chunk (Three.js, astronomy-engine,
+   the star catalogue) is large; it loads only on this route.
+6. **Whose sky?** The prototype shows one Midwest place for everyone. Options: keep one shared sky
+   (everyone sees the same moon, which suits a shared place), let people pick a place in settings,
+   or use the browser's time zone to pick the nearest city. Never ask for precise location.
+7. **Daytime.** Live time means noon looks like an autumn day, not twilight. Keep it honest, or
+   clamp the woods to dusk-to-dawn and show daytime as a long, low-sun afternoon?
+8. **Seasons.** The woods are set in late autumn. They could follow the real season too (snow,
+   spring green), or stay in autumn as the woods' own season.
+
+## 13. In the app
+
+The woods are the main view. What the server does now, and what changed from the sketch in §6:
+
+**Joining.** A woods client joins with `join {woods: true}`. The server answers with a `welcome`:
+your shade id and name, today's **woods seed**, a **resume token**, and every clearing's occupancy.
+Then it sends a `room_snapshot` (you start in a clearing, as before), or `departed` if you start on
+the paths. The client grows the woods from the seed, so everyone walks the same woods today.
+
+**The seed** is `<date>-<6 hex>`: the date in US Central standard time (the woods regrow at
+midnight), plus an HMAC of the date with the server's secret. You can't grow tomorrow's woods
+early. (`backend/app/services/woods_service.py`)
+
+**Walking.** The client tracks where you stand and keeps the server in step (`woods/travel.js`):
+
+| C→S | When | Server |
+|---|---|---|
+| `depart {}` | You walk more than 1.5 units past a glade's edge | Leaves the room's presence, notes `{from, at}` in memory, answers `departed`. Chat closes. |
+| `arrive {room_id}` | You walk into a glade | Accepted straight away if it's where you left from. Otherwise only after the **walking-time floor** and if there's space; then a normal `room_snapshot`. Refused with `too_soon` (+ `retry_after`) or `clearing_full`; the client waits and asks again. |
+
+**The walking-time floor needs no map on the server.** Clearings stay in their grid cells (jittered
+up to 14 units), so the shortest possible edge-to-edge walk between two cells has a lower bound;
+÷ run speed × 0.85 slack gives about 4.5 s for neighbours and 20.6 s corner to corner. The same
+formula is in `woods/travel.js`, and a test checks it against 30 generated woods. This replaces
+porting the generator to Python, which §6 assumed was needed.
+
+**The classic view's `move`** stays (adjacent clearings only), but it obeys the same floor, counted
+from when you arrived. Otherwise the old view would be a faster way to follow someone than walking.
+
+**Occupancy.** Woods clients get `occupancy {rooms: {id: count}}` whenever counts change, batched
+to at most one update every 2 s. That's counts only, no names or ids. It brightens each clearing's
+light and shows as unnamed lights round its fire when you're near. Names appear once you arrive.
+
+**Dropped connections.** When a woods client's socket closes, the server keeps where that shade was
+(its clearing, or the clearing it left and when) under the connection's resume token for 2 minutes.
+A reconnect with `join {woods: true, resume}` puts you back there with the walk's clock still
+running. Tokens are random, single-use, and only work for the same account. A new connection is
+still a new shade with a new name, as before.
+
+**Not done yet:**
+
+- **Distant lights of real travellers** (`where` / `wisps`, §6–7). Only the offline demo has them.
+  The live woods show company only in clearings.
+- **Hidden tabs.** A browser pauses a hidden tab's rendering, so a hidden tab doesn't report walking.
+  You stay wherever you were until you come back, which is harmless.
+- **Reports from the paths.** Block and report work on shades in your clearing. Once you've walked
+  out, the menu closes.
+
+## Trying the prototypes
 
 ```bash
 cd frontend
 npm run dev
-# open http://localhost:5173/prototype/paths            (today's woods)
-# or   http://localhost:5173/prototype/paths?seed=anything
-npm test                                                # generator + navigation tests
+# 2.5D woods:  http://localhost:5173/prototype/woods        (?seed=anything for other woods)
+# 2D map:      http://localhost:5173/prototype/paths
+npm test        # generator, navigation, terrain, sky, travel, layout and collision tests
 ```
 
-No login or backend is needed. The Tools panel lets you change the seed, turn the lantern off to see
-the whole map, overlay the path graph, toggle distant lights, and see what the server would be told
-on each trip (with the travel-time check). The code is in `frontend/src/prototype/paths/`:
+No login or backend is needed for these two. In the offline woods, Tools sets the sky time and place,
+pixel size, dithering, how far you can see, and the seed. The spirits there are simulated. The real
+woods at `/` have the same Tools, except the seed (that's the server's).
+
+All under `frontend/src/`:
 
 | File | What |
 |---|---|
-| `generator.js` | The woods: clearings, stream, links, paths, trails, crossings, bridges, room graph |
-| `network.js` / `walker.js` | Walking: nearest path, shortest routes, junction choice, enter/leave events |
-| `wisps.js` | Simulated travellers + the distant-light rules |
-| `decor.js` / `renderer.js` | Trees and the lantern-lit canvas view |
-| `PathsPrototype.vue` | The page: input, discoveries, clearing overlay, tools |
+| `views/WoodsView.vue` | The main view: the woods, connected to the server; block/report menu |
+| `woods/TwilightWoods.vue` | The woods engine: loop, input, chat, labels, automap, tools; draws whatever company it's given |
+| `woods/company.js` | Who else is there: real shades (live) or simulated spirits (demo) |
+| `woods/travel.js` | The walking-time floor, and keeping the server in step as you walk in and out of glades |
+| `woods/terrain.js` | The land: rolling ground, the hill, glade bowls, the stream channel, ponds |
+| `woods/clearings.js` | Each clearing's theme: floor, set piece, light, air, particles, gateway markers |
+| `woods/layout.js` | Where every tree, prop, set piece and light stands, and what blocks you |
+| `woods/controller.js` | Free-roam movement, looking up and down, and collision (trunks, water, bridges, edges) |
+| `woods/sprites.js` / `ground.js` | Procedural pixel-art sprites, the distant treeline, and the forest floor |
+| `woods/shading.js` / `scene.js` | Doom-style banded lighting, water, particles, and the Three.js scene |
+| `woods/sky/astro.js` | Sun, Moon, planets and sky rotation for a time and place; light and air from them |
+| `woods/sky/render.js` | The sky dome, stars, Milky Way, planets, Moon phase and Sun |
+| `woods/sky/stars.json` / `milkyway.json` | Star catalogue and Milky Way outline (sources in `sky/SOURCES.md`) |
+| `woods/spirits.js` | Simulated spirits for the demo: gathering at fires, talking, answering |
+| `woods/map/generator.js` | The woods: clearings, stream, links, paths, trails, crossings, bridges, room graph |
+| `woods/map/network.js` / `walker.js` | Path-constrained walking and routes (the 2D view; also drives the simulated travellers) |
+| `woods/map/wisps.js` | Simulated travellers + the distant-light rules |
+| `woods/map/decor.js` / `renderer.js` | Tree placement; the lantern-lit 2D view (the automap) |
+| `prototype/WoodsDemo.vue` | The woods offline (`/prototype/woods`) |
+| `prototype/paths/PathsPrototype.vue` | The 2D page (`/prototype/paths`) |
+| `classic/` | The first clearing view (`/classic`), kept for the record |
+
+Server side: `backend/app/services/woods_service.py` (seed, floor, resume) and the `depart` / `arrive`
+handlers in `backend/app/ws/handlers.py`; tests in `backend/tests/api/test_woods.py`.

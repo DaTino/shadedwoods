@@ -166,6 +166,16 @@ export function createRenderer(canvas, woods, decor) {
     ctx.beginPath()
     ctx.arc(player.x, player.z, 1.15, 0, Math.PI * 2)
     ctx.fill()
+    if (state.heading != null) {
+      // which way you're facing (used when this view is the 2.5D woods' automap)
+      const len = 9 / Math.max(1, z / 2)
+      ctx.strokeStyle = 'rgba(236, 255, 243, 0.85)'
+      ctx.lineWidth = 2.2 / z
+      ctx.beginPath()
+      ctx.moveTo(player.x, player.z)
+      ctx.lineTo(player.x + Math.cos(state.heading) * len, player.z + Math.sin(state.heading) * len)
+      ctx.stroke()
+    }
     if (state.highlight) {
       ctx.strokeStyle = 'rgba(192, 255, 218, 0.6)'
       ctx.lineWidth = 0.35

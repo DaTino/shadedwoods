@@ -194,6 +194,20 @@ export function makeSpatialHash(cellSize) {
       if (!cells.has(k)) cells.set(k, [])
       cells.get(k).push({ p, value })
     },
+    /** Stored values whose cells are within maxDist of p (a superset; check distances yourself). */
+    query(p, maxDist) {
+      const r = Math.ceil(maxDist / cellSize)
+      const ix = Math.floor(p[0] / cellSize)
+      const iz = Math.floor(p[1] / cellSize)
+      const out = []
+      for (let dx = -r; dx <= r; dx += 1) {
+        for (let dz = -r; dz <= r; dz += 1) {
+          const bucket = cells.get(key(ix + dx, iz + dz))
+          if (bucket) bucket.forEach((entry) => out.push(entry.value))
+        }
+      }
+      return out
+    },
     /** Distance from p to the nearest stored point (Infinity if none within maxDist). */
     nearest(p, maxDist) {
       const r = Math.ceil(maxDist / cellSize)

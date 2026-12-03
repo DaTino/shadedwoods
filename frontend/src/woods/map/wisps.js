@@ -21,7 +21,8 @@ export const WISP_RULES = {
   jitter: 4,
 }
 
-export function createWispSim(net, seed, count = 10, rules = WISP_RULES) {
+/** linger: [min, max] seconds a traveller stays in a clearing before walking on. */
+export function createWispSim(net, seed, count = 10, rules = WISP_RULES, { linger = [8, 30] } = {}) {
   const rng = makeRng(`${seed}/wisps`)
   const clearingIds = [...net.clearings.keys()]
   let time = 0
@@ -30,7 +31,7 @@ export function createWispSim(net, seed, count = 10, rules = WISP_RULES) {
     const c = net.clearings.get(at)
     return {
       at,
-      wait: rng.range(0, 10),
+      wait: rng.range(0, linger[1] / 3),
       steps: null,
       edge: null,
       s: 0,
@@ -68,7 +69,7 @@ export function createWispSim(net, seed, count = 10, rules = WISP_RULES) {
     if (npc.steps && !npc.steps.length) {
       npc.steps = null
       npc.edge = null
-      npc.wait = rng.range(8, 30) // linger in the clearing
+      npc.wait = rng.range(...linger) // linger in the clearing
     }
   }
 

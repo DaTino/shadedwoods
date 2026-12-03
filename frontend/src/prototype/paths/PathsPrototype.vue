@@ -89,14 +89,14 @@
 <script setup>
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { roomImage } from '../../utils/rooms'
-import { closestPoint, cumulative } from './geometry.js'
-import { DECOR_PADDING, generateDecor } from './decor.js'
-import { generateWoods } from './generator.js'
-import { buildNetwork, nearestOnNetwork } from './network.js'
-import { createRenderer, LANTERN_RADIUS } from './renderer.js'
-import { LANDMARK_LABELS } from './rooms.js'
-import { createWalker, HURRY_SPEED } from './walker.js'
-import { createWispSim } from './wisps.js'
+import { closestPoint, cumulative } from '../../woods/map/geometry.js'
+import { DECOR_PADDING, generateDecor } from '../../woods/map/decor.js'
+import { generateWoods } from '../../woods/map/generator.js'
+import { buildNetwork, nearestOnNetwork } from '../../woods/map/network.js'
+import { createRenderer, LANTERN_RADIUS } from '../../woods/map/renderer.js'
+import { LANDMARK_LABELS } from '../../woods/map/rooms.js'
+import { createWalker, HURRY_SPEED } from '../../woods/map/walker.js'
+import { createWispSim } from '../../woods/map/wisps.js'
 
 const todaySeed = () => new Date().toISOString().slice(0, 10)
 const randomSeed = () => Math.random().toString(36).slice(2, 8)

@@ -14,6 +14,11 @@ const bounced = ref(null) // { id, text } — our last message, if the server re
 const moving = ref(false) // move sent, waiting for the server
 const coolingDown = ref(false) // server-enforced pause between moves
 const blocked = ref({}) // shade_id -> name for shades blocked this session
+// The 2.5D woods (connect({ woods: true })): you walk between clearings, so you can be in none.
+const woodsSeed = ref(null) // today's woods, from the first welcome (kept for the page's life)
+const whereKnown = ref(false) // the server has said where we are (a clearing, or on the paths)
+const occupancy = ref({}) // clearing id -> how many shades are there (batched by the server)
+const refusal = ref(null) // { seq, code, room_id, retry_after }: the server turned an arrival away
 
 const canMove = computed(
   () => status.value === 'open' && !!room.value && !moving.value && !coolingDown.value && !transitionState.value,
@@ -45,6 +50,10 @@ let pendingSays = []
 const BOUNCE_CODES = new Set(['message_rejected', 'rate_limited'])
 // Blocks being re-applied on a fresh connection (the server keeps them per connection); answered quietly.
 let resyncingBlocks = new Set()
+let woodsMode = false
+let resumeToken = null // lets a dropped connection pick up where its shade was
+let refusalSeq = 0
+const REFUSAL_CODES = new Set(['too_soon', 'clearing_full', 'not_travelling', 'arrive_blocked'])
 
 function normalizeSnapshot(data) {
   return {
@@ -106,7 +115,9 @@ function handleRoomSnapshot(data) {
   const snap = normalizeSnapshot(data)
   const isNewRoom = room.value && data.room_id !== room.value.room_id
   finishMove()
-  if (!isNewRoom) {
+  whereKnown.value = true
+  // In the woods you walk out of one clearing and into the next; there's no hop to animate.
+  if (!isNewRoom || woodsMode) {
     applySnapshot(snap)
     return
   }
@@ -129,6 +140,22 @@ function handleServerMessage(data) {
   switch (data.type) {
     case 'room_snapshot':
       handleRoomSnapshot(data)
+      break
+    case 'welcome':
+      me.value = { shade_id: data.my_shade_id, name: data.my_name || 'You' }
+      if (!woodsSeed.value) woodsSeed.value = data.woods_seed
+      resumeToken = data.resume_token
+      occupancy.value = data.occupancy || {}
+      break
+    case 'departed':
+      // On the paths: in no clearing, so no one to see or hear.
+      room.value = null
+      presence.value = []
+      messages.value = []
+      whereKnown.value = true
+      break
+    case 'occupancy':
+      occupancy.value = data.rooms || {}
       break
     case 'presence_update':
       // Updates for the room we're walking into are folded into the pending snapshot.
@@ -157,6 +184,12 @@ function handleServerMessage(data) {
     }
     case 'error':
       finishMove()
+      if (REFUSAL_CODES.has(data.code)) {
+        refusalSeq += 1
+        refusal.value = { seq: refusalSeq, code: data.code, room_id: data.room_id, retry_after: data.retry_after }
+        if (data.code === 'clearing_full') showNotice(data.message)
+        break
+      }
       // A shade we'd blocked has long gone; nothing left to re-apply, and nothing to tell the user.
       if (data.code === 'block_failed' && resyncingBlocks.delete(data.shade_id)) break
       if (BOUNCE_CODES.has(data.code) && pendingSays.length) {
@@ -192,9 +225,11 @@ function scheduleReconnect() {
   }, delay)
 }
 
-function connect() {
+/** Open the realtime session. woods: the 2.5D woods client (walks between clearings). */
+function connect({ woods = false } = {}) {
   const token = apiClient.getToken()
   if (!token || ws) return
+  if (status.value !== 'reconnecting') woodsMode = woods
   closingOnPurpose = false
   if (status.value !== 'reconnecting') status.value = 'connecting'
   startAging()
@@ -205,7 +240,8 @@ function connect() {
   socket.onopen = () => {
     reconnectAttempts = 0
     status.value = 'open'
-    socket.send(JSON.stringify({ type: 'join' }))
+    whereKnown.value = false
+    socket.send(JSON.stringify(woodsMode ? { type: 'join', woods: true, resume: resumeToken || undefined } : { type: 'join' }))
     resyncingBlocks = new Set(Object.keys(blocked.value))
     resyncingBlocks.forEach((shade_id) => socket.send(JSON.stringify({ type: 'block', shade_id })))
   }
@@ -225,6 +261,7 @@ function connect() {
     if (ws === socket) ws = null
     finishMove()
     pendingSays = []
+    whereKnown.value = false
     if (closingOnPurpose) return
     if (event.code === WS_CLOSE_UNAUTHORIZED) {
       status.value = 'unauthorized'
@@ -261,6 +298,12 @@ function disconnect() {
   room.value = null
   presence.value = []
   messages.value = []
+  woodsSeed.value = null
+  whereKnown.value = false
+  occupancy.value = {}
+  refusal.value = null
+  woodsMode = false
+  resumeToken = null
 }
 
 function send(payload) {
@@ -278,6 +321,16 @@ function sendMove(to_room_id) {
   moving.value = true
   movingTimeout = setTimeout(finishMove, 5000) // never get stuck if the reply is lost
   return true
+}
+
+/** Walked out of the clearing onto the paths (woods). Returns false if not connected. */
+function sendDepart() {
+  return send({ type: 'depart' })
+}
+
+/** Walked into a clearing's glade (woods). Returns false if not connected. */
+function sendArrive(room_id) {
+  return send({ type: 'arrive', room_id })
 }
 
 /** Say something in the current room. Returns false if not connected. */
@@ -325,6 +378,12 @@ export function useRealtime() {
     canMove,
     sendMove,
     sendSay,
+    woodsSeed,
+    whereKnown,
+    occupancy,
+    refusal,
+    sendDepart,
+    sendArrive,
     sendBlock,
     sendUnblock,
     reportShade,
