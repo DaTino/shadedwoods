@@ -94,7 +94,7 @@ VITE_BACKEND_WS_ORIGIN=ws://localhost:8000
 2. Start backend (via Docker or `uvicorn app.main:app --reload --port 8000`).
 3. Start frontend (via Docker or `npm run dev`).
 4. Open http://localhost:5173 → Login. Use any email and password (first time creates an account).
-5. You enter the woods as a shade with a one-visit name, beside the pool in Mossy Clearing. The woods are 2.5D and you roam them freely: W/S walk, A/D turn, Q/E sidestep, Shift run, drag (or R/F) to look up at the sky, Tab for the map. Walking into a clearing's glade joins it (its chat opens; press Enter to talk); walking out leaves it. Click a shade's name to block or report it. Open another tab and log in with another account to see presence and chat (each tab is its own session; refreshing keeps you logged in).
+5. You arrive as a shade with a one-visit name, in a small wooden boat pulled up somewhere on the island's shore. Other visitors' boats lie along the beaches while they're here, and leave when they do. The woods are 2.5D and you roam them freely: W/S walk, A/D turn, Q/E sidestep, Shift run, drag (or R/F) to look up at the sky, Tab for the map. Walking into a clearing's glade joins it (its chat opens; press Enter to talk); walking out leaves it. Click a shade's name to block or report it. Open another tab and log in with another account to see presence and chat (each tab is its own session; refreshing keeps you logged in).
 
 Other views, kept for the record or for trying things without a server:
 

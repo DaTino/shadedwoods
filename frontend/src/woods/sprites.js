@@ -496,6 +496,268 @@ function log(rng) {
   })
 }
 
+// ---------------------------------------------------------------- minor places (sites.js)
+
+/** Dressed stone: blocks with dark mortar, shaded, a little moss low down. */
+function stonework(s, rng, inside, { cx, cy, rx, ry }) {
+  shadeShape(s, rng, P.stone, inside, { cx, cy, rx, ry, rimChance: 0.4, noise: 0.2 })
+  for (let y = 0; y < s.h; y += 1) {
+    for (let x = 0; x < s.w; x += 1) {
+      if (!inside(x, y)) continue
+      const course = Math.floor(y / 3)
+      if (y % 3 === 0 || (x + course * 2) % 5 === 0) s.set(x, y, P.stone[0])
+      else if (y > s.h * 0.7 && rng.next() < 0.2) s.set(x, y, pick(P.moss2, rng.next()))
+    }
+  }
+}
+
+/** A stone arch standing alone in the woods: a gate to nowhere. */
+function arch(rng) {
+  return makeSprite(24, 26, (s) => {
+    const outer = (x, y) => ((x - 11.5) / 11) ** 2 + ((y - 11) / 10.5) ** 2 <= 1
+    const opening = (x, y) => ((x - 11.5) / 6.4) ** 2 + ((y - 12) / 7.5) ** 2 < 1
+    const inside = (x, y) => {
+      if (y >= 11) return y < 26 && ((x >= 1 && x <= 5) || (x >= 18 && x <= 22))
+      return outer(x, y) && !opening(x, y)
+    }
+    stonework(s, rng, (x, y) => inside(x, y) && !(y < 4 && x > 15 && x < 19), { cx: 11.5, cy: 8, rx: 11, ry: 12 })
+    s.set(11, 1, P.stone[4]) // the keystone catches the light
+    s.set(12, 1, P.stone[3])
+    // autumn creeper climbing one side
+    for (let y = 8; y < 25; y += 1) if (rng.next() < 0.5) s.set(rng.int(1, 4), y, pick(P.crimson, rng.range(0.4, 1)))
+  })
+}
+
+/** A chimney stack, all that's left of a cottage, with crimson creeper on it. */
+function chimney(rng) {
+  return makeSprite(12, 30, (s) => {
+    const inside = (x, y) => (y >= 4 && x >= 3 && x <= 8) || (y >= 19 && x >= 2 && x <= 9) || ((y === 3 || y === 4) && x >= 2 && x <= 9)
+    stonework(s, rng, inside, { cx: 6, cy: 12, rx: 5, ry: 14 })
+    for (let x = 4; x <= 7; x += 1) s.set(x, 2, '#05040a') // the cold flue
+    for (let y = 22; y < 28; y += 1) for (let x = 4; x <= 7; x += 1) s.set(x, y, y < 23 ? P.stone[1] : '#07060c') // the hearth
+    for (let y = 6; y < 29; y += 1) if (rng.next() < 0.45) s.set(rng.next() < 0.6 ? 8 : 9, y, pick(P.crimson, rng.range(0.3, 1)))
+  })
+}
+
+/** A leaning gravestone, its name worn off: rounded (0) or a weathered cross (1). */
+function grave(rng, cross) {
+  return makeSprite(9, 12, (s) => {
+    const lean = (y) => Math.round((11 - y) * 0.12)
+    const inside = (x, y) => {
+      const u = x - lean(y)
+      if (cross) return (u >= 3 && u <= 5 && y >= 1) || (y >= 3 && y <= 4 && u >= 1 && u <= 7)
+      return u >= 1 && u <= 7 && y >= 1 && !((u === 1 || u === 7) && y < 3) && !(y < 2 && (u === 2 || u === 6))
+    }
+    shadeShape(s, rng, P.stone, inside, { cx: 4.5, cy: 4, rx: 4, ry: 6, rimChance: 0.5 })
+    for (let i = 0; i < 3; i += 1) if (!cross) s.set(3 + i + lean(5), 5, P.stone[1]) // where a name was
+    for (let x = 0; x < 9; x += 1) if (rng.next() < 0.6) s.set(x, 11, pick(P.moss2, rng.next()))
+  })
+}
+
+/** A signpost whose arms have weathered blank (one broken, hanging). */
+function signpost() {
+  return makeSprite(16, 24, (s) => {
+    for (let y = 3; y < 24; y += 1) {
+      s.set(7, y, P.wood[1])
+      s.set(8, y, P.wood[2])
+    }
+    s.set(7, 2, P.wood[2])
+    for (let x = 1; x <= 6; x += 1) {
+      s.set(x, 5, P.wood[3])
+      s.set(x, 6, P.wood[2])
+    }
+    s.set(0, 5, P.wood[2]) // pointing left
+    for (let x = 9; x <= 14; x += 1) {
+      s.set(x, 9, P.wood[3])
+      s.set(x, 10, P.wood[2])
+    }
+    s.set(15, 10, P.wood[2]) // pointing right
+    s.line(9, 13, 12, 17, P.wood[2]) // broken, hanging by a nail
+    s.line(10, 13, 13, 17, P.wood[1])
+  })
+}
+
+/** A weathered bench, a few leaves fallen on it. */
+function bench(rng) {
+  return makeSprite(18, 10, (s) => {
+    for (const y of [0, 2]) for (let x = 1; x <= 16; x += 1) s.set(x, y, P.wood[y ? 2 : 3])
+    for (let x = 1; x <= 16; x += 1) {
+      s.set(x, 5, P.wood[3])
+      s.set(x, 6, P.wood[1])
+    }
+    for (const x of [2, 15]) for (let y = 0; y < 10; y += 1) s.set(x, y, P.wood[1])
+    for (const x of [4, 13]) for (let y = 6; y < 10; y += 1) s.set(x, y, P.wood[0])
+    for (let i = 0; i < 4; i += 1) s.set(rng.int(3, 14), 4, pick(rng.next() < 0.5 ? P.rust : P.amber, rng.range(0.5, 1)))
+  })
+}
+
+/** A bare oak with a bell hanging from a bough. */
+function bellTree(rng) {
+  const base = bareTree(rng)
+  return makeSprite(base.w, base.h, (s) => {
+    copyInto(s, base)
+    s.line(15, 24, 25, 20, P.bark[2])
+    s.line(15, 25, 25, 21, P.bark[1])
+    s.line(23, 21, 23, 26, P.wood[3]) // rope
+    const bronze = ['#3c4a35', '#5b6b44', '#8a8f55', '#b9ad6a']
+    for (let y = 27; y <= 31; y += 1) {
+      const half = y === 27 ? 1 : y < 30 ? 1.5 : 2.5
+      for (let x = Math.round(23 - half); x <= Math.round(23 + half); x += 1) s.set(x, y, pick(bronze, 0.3 + (x - 21) * 0.2))
+    }
+    s.set(23, 32, '#2a2a22') // the clapper, still
+  })
+}
+
+/** A bare tree tied all over with faded ribbons: a wishing tree. */
+function ribbonTree(rng) {
+  const base = bareTree(rng)
+  const faded = ['#8a3b3b', '#b09050', '#6f7fa8', '#c9c2b0', '#7a4a6a', '#5f8a7a']
+  return makeSprite(base.w, base.h, (s) => {
+    copyInto(s, base)
+    const twigs = []
+    for (let y = 4; y < 24; y += 1) for (let x = 0; x < s.w; x += 1) if (s.has(x, y)) twigs.push([x, y])
+    for (let i = 0; i < 16 && twigs.length; i += 1) {
+      const [x, y] = twigs[rng.int(0, twigs.length - 1)]
+      const color = faded[rng.int(0, faded.length - 1)]
+      const len = rng.int(3, 6)
+      for (let k = 1; k <= len; k += 1) s.set(x + Math.round(Math.sin(k * 0.9 + i) * 0.6), y + k, color)
+    }
+  })
+}
+
+/** A dead pine with an owl in it; its eyes catch any light there is. */
+function owlTree(rng) {
+  const base = deadTree(rng)
+  return makeSprite(base.w, base.h, (s) => {
+    copyInto(s, base)
+    const ox = 15
+    const oy = 12
+    for (let y = oy; y <= oy + 4; y += 1) for (let x = ox - 1; x <= ox + 2; x += 1) s.set(x, y, y === oy + 4 ? P.bark[2] : P.robe[2])
+    s.set(ox - 1, oy - 1, P.robe[2]) // ear tufts
+    s.set(ox + 2, oy - 1, P.robe[2])
+    s.set(ox, oy + 1, '#ffcf73', true)
+    s.set(ox + 1, oy + 1, '#ffcf73', true)
+    s.line(12, oy + 5, ox + 3, oy + 5, P.bark[2]) // its branch
+  })
+}
+
+/** A scarecrow in a ragged coat and a wide hat, a crow on one arm. */
+function scarecrow(rng) {
+  return makeSprite(16, 28, (s) => {
+    for (let y = 6; y < 28; y += 1) {
+      s.set(7, y, P.wood[1])
+      s.set(8, y, P.wood[2])
+    }
+    for (let x = 1; x <= 14; x += 1) s.set(x, 10, P.wood[2])
+    // coat, with a ragged hem and sleeves along the crossbar
+    for (let y = 9; y <= 19; y += 1) {
+      const half = 2.5 + (y - 9) * 0.25
+      for (let x = Math.round(7.5 - half); x <= Math.round(7.5 + half); x += 1) {
+        if (y > 16 && rng.next() < 0.35) continue
+        s.set(x, y, pick(P.bracken, 0.15 + ((x - 4) / 8) * 0.6 + (rng.next() - 0.5) * 0.2))
+      }
+    }
+    for (let x = 2; x <= 13; x += 1) if (rng.next() < 0.85) s.set(x, 11, pick(P.bracken, 0.3 + (x / 14) * 0.5))
+    s.set(1, 12, P.heath[3]) // straw at the cuffs
+    s.set(14, 12, P.heath[3])
+    // sack head and hat
+    for (let y = 4; y <= 8; y += 1) for (let x = 5; x <= 10; x += 1) if (((x - 7.5) / 2.8) ** 2 + ((y - 6) / 2.4) ** 2 <= 1) s.set(x, y, x < 8 ? '#6e5a3c' : '#8a7450')
+    s.set(6, 6, '#120e17')
+    s.set(9, 6, '#120e17')
+    for (let x = 3; x <= 12; x += 1) s.set(x, 3, P.bark[2])
+    for (let y = 0; y <= 2; y += 1) for (let x = 5; x <= 10; x += 1) s.set(x, y, P.bark[1])
+    // the crow
+    for (const [x, y] of [[13, 8], [14, 8], [13, 9], [14, 9], [12, 8], [15, 7]]) s.set(x, y, '#08070c')
+  })
+}
+
+/** A stump with a lantern set on it, still burning. */
+function stumpLantern() {
+  return makeSprite(9, 14, (s) => {
+    for (let y = 8; y < 14; y += 1) for (let x = 1; x <= 7; x += 1) s.set(x, y, pick(P.bark, 0.25 + ((x - 1) / 7) * 0.6))
+    for (let x = 1; x <= 7; x += 1) s.set(x, 8, x % 2 ? P.wood[3] : P.wood[2]) // rings on the cut
+    for (let x = 3; x <= 5; x += 1) {
+      s.set(x, 1, P.wood[2])
+      s.set(x, 7, P.wood[1])
+    }
+    s.set(4, 0, P.wood[2])
+    for (let y = 2; y <= 6; y += 1) {
+      s.set(2, y, P.wood[1])
+      s.set(6, y, P.wood[2])
+      for (let x = 3; x <= 5; x += 1) s.set(x, y, y < 4 ? P.lantern : y < 6 ? P.fire[1] : P.fire[2], true)
+    }
+  })
+}
+
+// ---------------------------------------------------------------- boats (every visitor arrives in one)
+
+/** A small wooden rowboat side-on, stern to the left, a lantern on a pole at the stern. */
+function boatSide(rng) {
+  return makeSprite(30, 13, (s) => {
+    // the hull: clinker planks, rising to the bow on the right
+    for (let x = 1; x <= 28; x += 1) {
+      const t = (x - 1) / 27
+      const top = Math.round(6 - (t > 0.8 ? (t - 0.8) * 14 : 0) - (t < 0.08 ? 0 : 0))
+      const bottom = Math.round(12 - Math.pow(Math.abs(t - 0.45) / 0.55, 2.2) * 5)
+      for (let y = top; y <= bottom; y += 1) {
+        const strake = Math.floor((y - top) / 2)
+        let c = strake === 0 ? P.wood[3] : strake % 2 ? P.wood[1] : P.wood[2]
+        if (y === bottom) c = P.bark[0]
+        if (rng.next() < 0.06) c = P.wood[0]
+        s.set(x, y, c)
+      }
+    }
+    s.line(28, 2, 28, 6, P.wood[3]) // the stem
+    // an oar resting across, its blade over the side
+    s.line(9, 5, 21, 1, P.wood[3])
+    s.set(22, 1, P.wood[2])
+    s.set(22, 0, P.wood[2])
+    s.set(23, 0, P.wood[2])
+    // the lantern on its pole at the stern
+    s.line(3, 6, 3, 1, P.wood[2])
+    s.set(4, 1, P.wood[2])
+    s.set(5, 1, P.wood[1])
+    for (let y = 2; y <= 4; y += 1) {
+      s.set(5, y, y === 4 ? P.fire[1] : P.lantern, true)
+      s.set(6, y, P.lantern, true)
+    }
+  })
+}
+
+/** The same boat seen end-on (from up the beach, or from the water). */
+function boatEnd(rng) {
+  return makeSprite(13, 13, (s) => {
+    for (let y = 6; y <= 12; y += 1) {
+      const half = 6 - Math.pow((y - 6) / 6, 1.6) * 4.5
+      for (let x = Math.round(6 - half); x <= Math.round(6 + half); x += 1) {
+        const edge = x <= Math.round(6 - half) + 0 || x >= Math.round(6 + half)
+        let c = edge || y === 6 ? P.wood[3] : y < 8 ? '#0e0b12' : (y + x) % 3 ? P.wood[1] : P.wood[2]
+        if (y === 12) c = P.bark[0]
+        if (!edge && y > 7 && rng.next() < 0.08) c = P.wood[0]
+        s.set(x, y, c)
+      }
+    }
+    for (let y = 6; y <= 12; y += 1) s.set(6, y, y === 6 ? P.wood[3] : P.wood[2]) // the stem
+    s.line(9, 6, 9, 1, P.wood[2]) // the lantern pole, behind
+    for (let y = 2; y <= 4; y += 1) {
+      s.set(10, y, y === 4 ? P.fire[1] : P.lantern, true)
+      s.set(11, y, P.lantern, true)
+    }
+    s.set(10, 1, P.wood[2])
+  })
+}
+
+function copyInto(s, sprite) {
+  for (let y = 0; y < sprite.h; y += 1) {
+    for (let x = 0; x < sprite.w; x += 1) {
+      const i = (y * sprite.w + x) * 4
+      if (!sprite.data[i + 3]) continue
+      const hex = `#${[0, 1, 2].map((k) => sprite.data[i + k].toString(16).padStart(2, '0')).join('')}`
+      s.set(x, y, hex, sprite.data[i + 3] === GLOW_ALPHA)
+    }
+  }
+}
+
 /** A small fire in two flicker frames; pal picks warm, white (Stone Circle) or cold blue (Deep Shade). */
 function campfire(frame, pal = P.fire, name = 'campfire') {
   const rng = makeRng(`${name}/${frame}`)
@@ -628,6 +890,20 @@ export function buildAtlas(seed = 'twilight') {
     lantern: lanternPost(),
     veil: veil(r('v')),
     spirit: spirit(),
+    // minor places
+    arch: arch(r('arch')),
+    chimney: chimney(r('chimney')),
+    grave_0: grave(r('g0'), false),
+    grave_1: grave(r('g1'), true),
+    signpost: signpost(),
+    bench: bench(r('bench')),
+    belltree: bellTree(r('bell')),
+    ribbontree: ribbonTree(r('ribbons')),
+    owltree: owlTree(r('owl')),
+    scarecrow: scarecrow(r('scarecrow')),
+    stumplantern: stumpLantern(),
+    boat_side: boatSide(r('boat')),
+    boat_end: boatEnd(r('boat-end')),
   }
 
   const W = 512
@@ -661,24 +937,41 @@ export function buildAtlas(seed = 'twilight') {
 // ---------------------------------------------------------------- sky
 
 /**
- * Distant hills and a jagged treeline, all the way round, as a white mask (alpha = silhouette).
- * Drawn on a ring at the horizon and tinted to the air's colour, so the world has a far edge.
+ * The far horizon, all the way round, as a white mask (alpha = silhouette), drawn on a ring and
+ * tinted to the air's colour. Mostly open water: a long, low line of mainland across part of it,
+ * and a few far-off islands with ragged tree tops. Silhouettes stand on the horizon line.
  */
 export function paintTreeline(seed = 'twilight') {
   const rng = makeRng(`${seed}/treeline`)
   const W = 1024
   const H = 48
-  const s = makeSprite(W, H, ({ set }) => {
-    let hill = 30
-    for (let x = 0; x < W; x += 1) {
-      hill = Math.max(20, Math.min(40, hill + rng.range(-0.8, 0.8)))
-      for (let y = Math.floor(hill); y < H; y += 1) set(x, y, '#9aa0b8')
+  const HORIZON = 39 // the row where sky meets water, at the ring's distance
+  const heights = new Float32Array(W)
+  // the mainland: a long low shore with a treeline along it
+  const start = rng.int(0, W - 1)
+  const length = rng.int(Math.round(W * 0.25), Math.round(W * 0.4))
+  let hill = 2
+  for (let i = 0; i < length; i += 1) {
+    const ends = Math.min(1, i / 40, (length - i) / 40) // it rises out of the water and sinks back
+    hill = Math.max(1, Math.min(6, hill + rng.range(-0.35, 0.35)))
+    const trees = rng.range(0.5, 2.2) + ((i * 7) % 11 < 2 ? rng.range(1, 2.5) : 0)
+    heights[(start + i) % W] = (hill + trees) * ends
+  }
+  // islands, scattered round the rest of the horizon
+  for (let k = 0; k < 5; k += 1) {
+    const c = (start + length + rng.int(30, W - length - 30)) % W
+    const half = rng.int(6, 28)
+    const tall = rng.range(2, 5.5)
+    for (let i = -half; i <= half; i += 1) {
+      const shape = Math.cos((i / half) * (Math.PI / 2))
+      const h = tall * shape ** 0.6 + (shape > 0.4 ? rng.range(0, 1.6) : 0)
+      const x = (c + i + W) % W
+      heights[x] = Math.max(heights[x], h)
     }
-    let crown = 10
+  }
+  const s = makeSprite(W, H, ({ set }) => {
     for (let x = 0; x < W; x += 1) {
-      crown = Math.max(4, Math.min(16, crown + rng.range(-1.2, 1.2)))
-      const spike = (x * 7) % 13 < 2 ? rng.range(2, 6) : 0 // the odd taller pine
-      for (let y = Math.floor(H - crown - spike - 8); y < H; y += 1) set(x, y, '#ffffff')
+      for (let y = Math.round(HORIZON - heights[x]); y <= HORIZON; y += 1) if (heights[x] > 0.4) set(x, y, y > HORIZON - 2 ? '#9aa0b8' : '#ffffff')
     }
   })
   const canvas = document.createElement('canvas')

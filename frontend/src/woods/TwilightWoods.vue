@@ -7,7 +7,7 @@
     <p v-if="failed" class="tw__failed">{{ failed }}</p>
 
     <Transition name="title">
-      <div v-if="banner" :key="banner.id" class="tw__title" :class="{ 'tw__title--small': !banner.subtitle }" role="status">
+      <div v-if="banner" :key="banner.id" class="tw__title" :class="{ 'tw__title--small': !banner.subtitle || banner.minor, 'tw__title--minor': banner.minor }" role="status">
         <span class="tw__title-name">{{ banner.title }}</span>
         <span v-if="banner.subtitle" class="tw__title-sub">{{ banner.subtitle }}</span>
       </div>
@@ -130,16 +130,18 @@
 import * as THREE from 'three'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useNow } from '../composables/useNow'
-import { DECOR_PADDING, generateDecor } from './map/decor.js'
+import { generateDecor } from './map/decor.js'
 import { generateWoods } from './map/generator.js'
 import { buildNetwork } from './map/network.js'
-import { createRenderer as createMapRenderer } from './map/renderer.js'
 import { LANDMARK_LABELS } from './map/rooms.js'
 import { themeOf } from './clearings.js'
 import { createController, EYE_HEIGHT } from './controller.js'
 import { layoutWoods, SUMMIT_NAME } from './layout.js'
+import { createParchmentMap } from './parchment.js'
+import { placeSites } from './sites.js'
+import { createShore, ISLAND_PADDING, landingAt, runStreamToLake } from './shore.js'
 import { rgb01 } from './palette.js'
-import { createUniforms, POST_FRAG, POST_VERT } from './shading.js'
+import { createUniforms, MAX_LIGHTS, POST_FRAG, POST_VERT } from './shading.js'
 import { createWorld } from './scene.js'
 import { buildAtlas, paintTreeline } from './sprites.js'
 import { chooseHill, createTerrain } from './terrain.js'
@@ -154,6 +156,8 @@ const props = defineProps({
   seed: { type: String, required: true },
   /** Clearing to start in (null: just outside the first one). */
   spawn: { type: String, default: null },
+  /** Where your boat came ashore: a bearing (radians) round the island. You start beside it. */
+  landing: { type: Number, default: null },
   /** (world) => company; called whenever the woods are (re)built. */
   makeCompany: { type: Function, required: true },
   myName: { type: String, default: '' },
@@ -267,13 +271,17 @@ function spawnPoint(woods, layout, id) {
 
 function build() {
   world?.view.dispose()
+  saveMemory()
   const woods = generateWoods(props.seed)
-  const decor = generateDecor(woods)
   const hill = chooseHill(woods)
-  const layout = layoutWoods(woods, decor, { hill })
-  const terrain = createTerrain(woods, { padding: DECOR_PADDING, ponds: layout.ponds, hill })
+  const shore = createShore(woods, { hill }) // the woods are an island
+  woods.stream = runStreamToLake(woods.stream, shore)
+  const decor = generateDecor(woods)
+  const sites = placeSites(woods, { hill, shore })
+  const layout = layoutWoods(woods, decor, { hill, sites, shore })
+  const terrain = createTerrain(woods, { padding: ISLAND_PADDING, ponds: layout.ponds, hill, shore })
   const net = buildNetwork(woods)
-  const view = createWorld({ woods, layout, terrain, atlas, treelineCanvas, padding: DECOR_PADDING, uniforms })
+  const view = createWorld({ woods, layout, terrain, atlas, treelineCanvas, padding: ISLAND_PADDING, uniforms })
   world = {
     woods,
     decor,
@@ -282,18 +290,28 @@ function build() {
     net,
     view,
     gather: new Map(layout.hearths.map((h) => [h.clearing, h])),
-    ctrl: createController(woods, layout, { padding: DECOR_PADDING, start: spawnPoint(woods, layout, props.spawn) }),
-    discovered: new Set([props.spawn || woods.clearings[0].id]),
-    found: new Set(),
+    ctrl: createController(woods, layout, {
+      padding: ISLAND_PADDING,
+      start: props.landing != null && !props.spawn ? landingAt(shore, woods.stream, props.landing).stand : spawnPoint(woods, layout, props.spawn),
+    }),
+    landing: props.landing,
+    boatSpots: new Map(), // boat id -> where it lies on the shore
+    boatsKey: '',
+    discovered: new Set(props.spawn ? [props.spawn] : []),
+    found: new Set(), // clearings arrived in, and 'summit'
+    sitesFound: new Set(),
     swell: new Map(),
-    landmarksSeen: new Set(),
     lastReveal: null,
   }
-  mapView = createMapRenderer(mapCanvas.value, woods, decor)
+  mapView = createParchmentMap(mapCanvas.value, { woods, layout, hill, sites, seed: props.seed })
+  recallMemory()
+  const map = mapView
+  setTimeout(() => map === mapView && map.prepare(), 1500) // ink the sheet before you first open it
   here.value = null
   camY = null
   clearLabels()
   company.value = props.makeCompany(world)
+  if (props.landing != null && !props.spawn) bannerFor('The Twilight Woods', 'you have come ashore on the island', 5600)
 }
 
 watch(
@@ -303,6 +321,39 @@ watch(
     if (renderer) build()
   },
 )
+
+// What you've explored today stays on this device (never the server), for today's woods only.
+const MEMORY_KEY = 'shadedwoods.map'
+let memorySavedAt = 0
+
+function saveMemory() {
+  if (!world || !mapView) return
+  try {
+    const memory = {
+      seed: world.woods.seed,
+      ...mapView.snapshot(),
+      discovered: [...world.discovered],
+      found: [...world.found],
+      sitesFound: [...world.sitesFound],
+    }
+    localStorage.setItem(MEMORY_KEY, JSON.stringify(memory))
+  } catch {
+    // storage full or unavailable: the map just won't outlast the page
+  }
+}
+
+function recallMemory() {
+  try {
+    const memory = JSON.parse(localStorage.getItem(MEMORY_KEY) || 'null')
+    if (!memory || memory.seed !== world.woods.seed) return // another day's woods: start afresh
+    mapView.restore(memory)
+    memory.discovered?.forEach((id) => world.discovered.add(id))
+    memory.found?.forEach((id) => world.found.add(id))
+    memory.sitesFound?.forEach((id) => world.sitesFound.add(id))
+  } catch {
+    // unreadable memory: start afresh
+  }
+}
 
 function initRenderer() {
   try {
@@ -498,6 +549,26 @@ function placeLabels() {
 // ---------------------------------------------------------------- the loop
 
 const VIOLET = [0.79, 0.63, 1.0]
+/** Every boat on the shore, where it lies (worked out once per boat), and kept solid to walk into. */
+function boatsOnShore() {
+  const list = company.value.boats()
+  const key = list.map((b) => `${b.id}@${b.bearing}`).join('|')
+  const spots = []
+  for (const b of list) {
+    let spot = world.boatSpots.get(`${b.id}@${b.bearing}`)
+    if (!spot) {
+      spot = landingAt(world.layout.shore, world.woods.stream, b.bearing)
+      world.boatSpots.set(`${b.id}@${b.bearing}`, spot)
+    }
+    spots.push({ ...spot, mine: b.mine })
+  }
+  if (key !== world.boatsKey) {
+    world.boatsKey = key
+    world.ctrl.setObstacles(spots.flatMap((sp) => sp.parts))
+  }
+  return spots
+}
+
 function updateDynamic() {
   const { view, layout, gather, terrain, ctrl } = world
   const crowd = company.value
@@ -538,6 +609,16 @@ function updateDynamic() {
   for (const w of crowd.lights({ x: cam.x, z: cam.z })) {
     dyn.add('spirit', w.x, H(w.x, w.z) + 0.9, w.z, 0.6, { opacity: w.alpha * 0.85 })
   }
+  // boats, Doom-style: side-on or end-on, whichever way you're looking at them
+  for (const boat of boatsOnShore()) {
+    const d = Math.hypot(boat.x - cam.x, boat.z - cam.z)
+    if (d > 120) continue
+    const view = Math.atan2(boat.z - cam.z, boat.x - cam.x) - boat.inland
+    const along = Math.abs(Math.cos(view)) > 0.78
+    const y = H(boat.x, boat.z) - 0.15
+    if (along) dyn.add('boat_end', boat.x, y, boat.z, 1.45)
+    else dyn.add('boat_side', boat.x, y, boat.z, 3.4, { flip: Math.sin(view) > 0 })
+  }
   dyn.commit()
 }
 
@@ -569,6 +650,26 @@ function updateLights(dt) {
     C[i + 1].setRGB(theme.light.color[0] * k, theme.light.color[1] * k, theme.light.color[2] * k)
     if (h.focal.startsWith('lantern') || h.focal.endsWith('fire')) lanterns.push({ h, y, d: Math.hypot(h.x - st.x, h.z - st.z) })
   })
+  // the minor places that glow (a left lantern, a shrine's candle), nearest first, in the lights left over
+  const free = MAX_LIGHTS - 1 - layout.hearths.length
+  const lit = layout.sites
+    .filter((site) => site.light)
+    .map((site) => ({ site, d: Math.hypot(site.x - st.x, site.z - st.z) }))
+    .sort((a, b) => a.d - b.d)
+  for (let i = 0; i < free; i += 1) {
+    const slot = 1 + layout.hearths.length + i
+    const l = lit[i]
+    if (!l || l.d > 90) {
+      L[slot].set(0, -999, 0, 0.001)
+      C[slot].setRGB(0, 0, 0)
+      continue
+    }
+    const { site } = l
+    const flicker = 0.9 + 0.1 * Math.sin(time * 8.3 + site.x) * Math.sin(time * 4.9 + site.z)
+    const k = flicker * (1 - light.day * 0.7)
+    L[slot].set(site.x, terrain.height(site.x, site.z) + 1, site.z, site.light.radius)
+    C[slot].setRGB(site.light.color[0] * k, site.light.color[1] * k, site.light.color[2] * k)
+  }
   lanterns.sort((a, b) => a.d - b.d)
   R.forEach((r, i) => {
     const l = lanterns[i]
@@ -577,11 +678,11 @@ function updateLights(dt) {
   })
 }
 
-function bannerFor(title, subtitle, ms) {
+function bannerFor(title, subtitle, ms, minor = false) {
   if (bannerTimer) clearTimeout(bannerTimer)
   seq += 1
   const id = seq
-  banner.value = { id, title, subtitle }
+  banner.value = { id, title, subtitle, minor }
   bannerTimer = setTimeout(() => banner.value?.id === id && (banner.value = null), ms)
 }
 
@@ -623,12 +724,21 @@ function checkPlaces() {
     atSummit.value = false
   }
 
+  // the minor places: found the first time you come close, named quietly after that
   let near = ''
-  for (const l of woods.landmarks) {
-    if (Math.hypot(st.x - l.x, st.z - l.z) < 6) {
-      world.landmarksSeen.add(l.node)
-      near = LANDMARK_LABELS[l.kind]
+  for (const site of layout.sites) {
+    const d = Math.hypot(st.x - site.x, st.z - site.z)
+    if (d > site.clear + 2.5) continue
+    if (!world.sitesFound.has(site.id)) {
+      world.sitesFound.add(site.id)
+      bannerFor(site.name, site.line, 4800, true)
+      saveMemory()
+    } else if (!banner.value) {
+      near = site.name
     }
+  }
+  for (const l of woods.landmarks) {
+    if (l.kind === 'bank' && Math.hypot(st.x - l.x, st.z - l.z) < 6) near = LANDMARK_LABELS.bank
   }
   caption.value = near
 }
@@ -675,8 +785,8 @@ function frame(t) {
   checkPlaces()
   placeLabels()
 
-  if (!world.lastReveal || Math.hypot(st.x - world.lastReveal.x, st.z - world.lastReveal.z) > 1) {
-    mapView.reveal(st.x, st.z, 26)
+  if (!world.lastReveal || Math.hypot(st.x - world.lastReveal.x, st.z - world.lastReveal.z) > 1.5) {
+    mapView.reveal(st.x, st.z, 24)
     world.lastReveal = { x: st.x, z: st.z }
   }
   if (mapOpen.value) {
@@ -684,15 +794,15 @@ function frame(t) {
       player: { x: st.x, z: st.z },
       heading: st.yaw,
       dt,
-      time,
-      mapMode: true,
-      revealAll: false,
-      showGraph: false,
       discovered: world.discovered,
-      landmarksSeen: world.landmarksSeen,
-      wisps: [],
-      highlight: null,
+      found: world.found,
+      sitesFound: world.sitesFound,
+      boat: boatsOnShore().find((b) => b.mine) ?? null,
     })
+  }
+  if (t - memorySavedAt > 20_000) {
+    memorySavedAt = t
+    saveMemory()
   }
 }
 
@@ -785,6 +895,7 @@ onMounted(() => {
   resize()
   advanceSky(0)
   window.addEventListener('resize', resize)
+  window.addEventListener('pagehide', saveMemory)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('pointermove', onPointerMove)
@@ -802,6 +913,9 @@ onMounted(() => {
       get company() {
         return company.value
       },
+      get map() {
+        return mapView
+      },
       camera,
       setMoment,
     }
@@ -810,6 +924,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  saveMemory()
+  window.removeEventListener('pagehide', saveMemory)
   cancelAnimationFrame(raf)
   clearTimeout(bannerTimer)
   window.removeEventListener('resize', resize)
@@ -973,6 +1089,13 @@ button[aria-pressed='true'] {
   color: #ece6ff;
   text-shadow: 0 0 22px rgba(150, 110, 170, 0.9), 0 2px 4px #000;
   white-space: nowrap;
+}
+.tw__title--minor {
+  top: 24%;
+}
+.tw__title--minor .tw__title-name {
+  letter-spacing: 0.14em;
+  color: #e4ddf3;
 }
 .tw__title--small .tw__title-name {
   font-size: clamp(1.3rem, 3.2vw, 2rem);

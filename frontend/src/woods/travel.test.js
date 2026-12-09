@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { generateWoods } from './map/generator.js'
-import { createTravelSync, DEPART_MARGIN, minTravelSeconds, minWalk } from './travel.js'
+import { RUN_SPEED } from './controller.js'
+import { chooseHill } from './terrain.js'
+import { createShore, landingAt, SHORE_REACH } from './shore.js'
+import { createTravelSync, DEPART_MARGIN, minTravelFromShore, minTravelSeconds, minWalk, TRAVEL_SLACK } from './travel.js'
 
 describe('the walking-time floor', () => {
   it('is never longer than the real walk, whatever the woods', () => {
@@ -22,6 +25,32 @@ describe('the walking-time floor', () => {
     assert.equal(minTravelSeconds({ col: 0, row: 0 }, { col: 0, row: 0 }), 0)
     assert.ok(Math.abs(minTravelSeconds({ col: 0, row: 0 }, { col: 1, row: 0 }) - 4.4625) < 1e-9)
     assert.ok(Math.abs(minTravelSeconds({ col: 0, row: 0 }, { col: 2, row: 2 }) - 20.5729) < 1e-3)
+  })
+})
+
+describe('the walking-time floor from a boat', () => {
+  it('matches the server (woods_service.min_travel_from_shore)', () => {
+    const close = (a, b) => Math.abs(a - b) < 1e-6
+    assert.ok(close(minTravelFromShore(0, { col: 0, row: 1 }, undefined, SHORE_REACH), 18.105))
+    assert.equal(minTravelFromShore(0, { col: 2, row: 1 }), 0)
+    assert.ok(close(minTravelFromShore(Math.PI / 4, { col: 2, row: 2 }), 0.8485342648702401))
+    assert.ok(close(minTravelFromShore(2, { col: 1, row: 0 }), 18.77722035626382))
+  })
+
+  it('is never longer than really walking up from the boat', () => {
+    for (let i = 0; i < 12; i += 1) {
+      const woods = generateWoods(`landing-${i}`)
+      const shore = createShore(woods, { hill: chooseHill(woods) })
+      for (let k = 0; k < 24; k += 1) {
+        const bearing = (k / 24) * Math.PI * 2
+        const boat = landingAt(shore, woods.stream, bearing)
+        for (const c of woods.clearings) {
+          const walk = Math.max(0, Math.hypot(c.x - boat.stand.x, c.z - boat.stand.z) - c.r)
+          const fastest = (walk / RUN_SPEED) * TRAVEL_SLACK
+          assert.ok(minTravelFromShore(bearing, c) <= fastest + 0.25, `landing-${i}: ${c.id} from bearing ${k}`)
+        }
+      }
+    }
   })
 })
 

@@ -79,6 +79,19 @@ void main() {
 }
 `
 
+// The lake: a plane to the horizon, its level rising and falling a hand's breadth, so the water
+// laps up and down the beaches.
+export const LAKE_VERT = /* glsl */ `
+uniform float uTime;
+varying vec3 vWorld;
+void main() {
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  w.y += 0.07 * sin(uTime * 0.7) + 0.035 * sin(uTime * 1.9 + w.x * 0.05 + w.z * 0.04);
+  vWorld = w.xyz;
+  gl_Position = projectionMatrix * viewMatrix * w;
+}
+`
+
 // The floor: slopes turned to the Sun or Moon catch more light, so the hill and hollows read.
 export const GROUND_FRAG = /* glsl */ `
 uniform sampler2D uMap;

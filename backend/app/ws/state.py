@@ -29,7 +29,8 @@ def register(connection_id: str, shade_id: str, name: str, account_id: str, room
         "last_move_at": None,
         "entered_at": None,  # when the shade arrived in room_id
         "trip": None,  # {"from", "at"} while on the paths
-        "woods": False,  # a 2.5D woods client (gets welcome and occupancy)
+        "woods": False,  # a 2.5D woods client (gets welcome, occupancy and boats)
+        "boat": None,  # woods clients: {"id", "bearing"} where it landed on the shore
         "resume_token": None,
         "msg_count": 0,
         "last_msg_reset_at": None,
