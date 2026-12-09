@@ -1,13 +1,17 @@
 /**
- * Where everything stands in the twilight woods: trees, undergrowth, landmarks, the hill's summit,
- * and each clearing's set piece (after its painting) with markers at every path into it. Also what
- * blocks walking. Pure data (no Three.js), so the walker's collision and the renderer agree.
+ * Where everything stands in the twilight woods: trees, undergrowth, the hill's summit, the minor
+ * places (sites.js), the beaches round the island (shore.js), and each clearing's set piece (after its painting) with markers at every path
+ * into it. Also what blocks walking. Pure data (no Three.js), so the walker's collision and the
+ * renderer agree.
  *
- * boards: {sprite, x, z, w (world width; height follows the sprite's aspect), y?, shade?, opacity?}
+ * boards: {sprite, x, z, w (world width; height follows the sprite's aspect), y?, shade?, opacity?,
+ *          wet? (stands in the lake: its base just under the surface)}
  */
 import { cumulative, makeSpatialHash, pointAt } from './map/geometry.js'
 import { makeRng } from './map/rng.js'
 import { themeOf } from './clearings.js'
+import { createShore } from './shore.js'
+import { placeSites } from './sites.js'
 import { chooseHill } from './terrain.js'
 
 // Fall: evergreens hold their green; the broadleaves have turned, or stand bare.
@@ -22,7 +26,11 @@ const TREE_KINDS = [
 
 export const SUMMIT_NAME = 'Moonrise Knoll'
 
-export function layoutWoods(woods, decor, { hill = chooseHill(woods) } = {}) {
+export function layoutWoods(
+  woods,
+  decor,
+  { hill = chooseHill(woods), shore = createShore(woods, { hill }), sites = placeSites(woods, { hill, shore }) } = {},
+) {
   const rng = makeRng(`${woods.seed}/layout`)
   const boards = []
   const solids = []
@@ -36,9 +44,14 @@ export function layoutWoods(woods, decor, { hill = chooseHill(woods) } = {}) {
   const solid = (x, z, r) => solids.push({ x, z, r })
   const summit = { x: hill.x, z: hill.z, r: hill.r * 0.3, name: SUMMIT_NAME }
 
-  // trees, thinned on the hilltop so you can see the sky
+  // trees, thinned on the hilltop so you can see the sky, and clear of each site's little glade
+  const inSite = (x, z, margin) => sites.some((st) => Math.hypot(x - st.x, z - st.z) < st.clear + margin)
   for (const t of decor.trees) {
     if (Math.hypot(t.x - summit.x, t.z - summit.z) < summit.r) continue
+    if (inSite(t.x, t.z, t.r * 0.35)) continue
+    // the forest thins out towards the beach, and stops short of it
+    const edge = shore.edge(t.x, t.z)
+    if (edge > -1 - t.r * 0.25 || (edge > -7 && rng.chance((edge + 7) / 12))) continue
     let roll = rng.next()
     const spec = TREE_KINDS.find((k) => (roll -= k.weight) < 0) || TREE_KINDS[0]
     add(`${spec.kind}_${rng.int(0, spec.variants - 1)}`, t.x, t.z, t.r * spec.width, { shade: 0.82 + t.tone * 0.3 })
@@ -47,6 +60,7 @@ export function layoutWoods(woods, decor, { hill = chooseHill(woods) } = {}) {
   const inHollow = (x, z) =>
     woods.clearings.some((c) => themeOf(c.id).hollow && Math.hypot(x - c.x, z - c.z) < c.r * 1.3)
   for (const f of decor.ferns) {
+    if (inSite(f.x, f.z, 0) || shore.edge(f.x, f.z) > -0.5) continue
     if (inHollow(f.x, f.z)) add(`fern_${rng.int(0, 1)}`, f.x, f.z, 1.3 + f.r * 0.6)
     else if (rng.chance(0.72)) add(`bracken_${rng.int(0, 1)}`, f.x, f.z, 1.3 + f.r * 0.6)
     else add(`bush_${rng.int(0, 1)}`, f.x, f.z, 1.4 + f.r * 0.6)
@@ -76,49 +90,162 @@ export function layoutWoods(woods, decor, { hill = chooseHill(woods) } = {}) {
     add(`boulder_${i % 2}`, summit.x + Math.cos(a) * d, summit.z + Math.sin(a) * d, rng.range(1.6, 2.6))
   }
 
-  // landmarks at the ends of trails
-  for (const end of woods.landmarks) {
-    // Stand the landmark just past the end of its trail, so the trail leads up to it.
-    const l = { ...end, ...beyondTrailEnd(woods, end, end.kind === 'mushrooms' ? 1.2 : 2.2) }
-    switch (l.kind) {
-      case 'stone':
-        add(`stone_${rng.int(0, 2)}`, l.x, l.z, 1.3)
-        solid(l.x, l.z, 0.6)
-        break
-      case 'mushrooms':
-        for (let i = 0; i < 9; i += 1) {
-          const a = (i / 9) * Math.PI * 2
-          add('mushroom', l.x + Math.cos(a) * 1.7, l.z + Math.sin(a) * 1.7, 0.45)
-        }
-        break
-      case 'hollow':
-        add('hollow', l.x, l.z, 4.4)
-        solid(l.x, l.z, 1.4)
-        break
-      case 'shrine':
-        add('shrine', l.x, l.z, 1.6)
-        solid(l.x, l.z, 0.8)
-        break
-      case 'log':
-        add('log', l.x, l.z, 4)
-        solid(l.x - 1, l.z, 0.7)
-        solid(l.x + 1, l.z, 0.7)
-        break
-      case 'well':
-        add('well', l.x, l.z, 2.5)
-        solid(l.x, l.z, 1.2)
-        break
-      case 'bank':
-        for (let i = 0; i < 4; i += 1) add(`reeds_${i % 2}`, l.x + rng.range(-2, 2), l.z + rng.range(-2, 2), 1.2)
-        break
-      default:
-        break
-    }
+  stageShore(shore, { rng, add, solid })
+
+  // where a trail just ends at the water
+  for (const l of woods.landmarks) {
+    if (l.kind !== 'bank') continue
+    for (let i = 0; i < 4; i += 1) add(`reeds_${i % 2}`, l.x + rng.range(-2, 2), l.z + rng.range(-2, 2), 1.2)
   }
+  // the minor places, at trail ends and out in the woods
+  for (const site of sites) stageSite(site, { rng, add, solid, ponds })
 
   for (const c of woods.clearings) stageClearing(c, { woods, rng, add, solid, ponds, hearths, clearOfPaths })
 
-  return { boards, solids, ponds, hearths, summit }
+  return { boards, solids, ponds, hearths, summit, sites, shore }
+}
+
+/**
+ * The beaches: dune grass and driftwood on the sand, boulders on the rocky stretches (some out in
+ * the shallows, half under the water), a mix of both on the shingle between.
+ */
+function stageShore(shore, { rng, add, solid }) {
+  for (const s of shore.ring(2.6)) {
+    const [fx, fz] = s.forest
+    const [wx, wz] = s.waterline
+    const across = (u) => [fx + (wx - fx) * u + rng.range(-1, 1), fz + (wz - fz) * u + rng.range(-1, 1)]
+    const boulder = (u, size) => {
+      const [x, z] = across(u)
+      // past the waterline it stands just under the surface, so it breaks the water
+      add(`boulder_${rng.int(0, 1)}`, x, z, size, u > 1 ? { wet: true } : {})
+      if (u < 1) solid(x, z, size * 0.3)
+    }
+    if (s.kind === 'sand') {
+      if (rng.chance(0.3)) add(`reeds_${rng.int(0, 1)}`, ...across(rng.range(0, 0.3)), rng.range(1, 1.5)) // dune grass
+      if (rng.chance(0.035)) {
+        const [x, z] = across(rng.range(0.35, 0.75))
+        add('log', x, z, rng.range(2.6, 4)) // driftwood
+        solid(x, z, 0.6)
+      }
+      if (rng.chance(0.03)) boulder(rng.range(0.4, 1.2), rng.range(0.8, 1.4))
+    } else if (s.kind === 'shingle') {
+      if (rng.chance(0.35)) boulder(rng.range(0.1, 1.1), rng.range(0.7, 1.6))
+      if (rng.chance(0.08)) add(`reeds_${rng.int(0, 1)}`, ...across(rng.range(0, 0.2)), 1.1)
+    } else {
+      const n = rng.int(1, 2)
+      for (let i = 0; i < n; i += 1) boulder(rng.range(0.05, 1.35), rng.range(1, 3.2))
+    }
+  }
+}
+
+/** One minor place's props (see SITE_KINDS in sites.js). */
+function stageSite({ kind, x, z }, { rng, add, solid, ponds }) {
+  const around = (n, r, place, start = rng.range(0, Math.PI * 2)) => {
+    for (let i = 0; i < n; i += 1) {
+      const a = start + (i / n) * Math.PI * 2
+      place(x + Math.cos(a) * r, z + Math.sin(a) * r, i)
+    }
+  }
+  const near = (spread) => [x + rng.range(-spread, spread), z + rng.range(-spread, spread)]
+  switch (kind) {
+    case 'stone':
+      add(`stone_${rng.int(0, 2)}`, x, z, 1.3)
+      solid(x, z, 0.6)
+      break
+    case 'mushrooms':
+      around(9, 1.7, (mx, mz) => add('mushroom', mx, mz, 0.45), 0)
+      break
+    case 'hollow':
+      add('hollow', x, z, 4.4)
+      solid(x, z, 1.4)
+      break
+    case 'shrine':
+      add('shrine', x, z, 1.6)
+      solid(x, z, 0.8)
+      break
+    case 'log':
+      add('log', x, z, 4)
+      solid(x - 1, z, 0.7)
+      solid(x + 1, z, 0.7)
+      add(`fern_${rng.int(0, 1)}`, x + 1.6, z + 1.2, 1.3)
+      break
+    case 'well':
+      add('well', x, z, 2.5)
+      solid(x, z, 1.2)
+      break
+    case 'arch':
+      // no solids: it always turns to face you, so you always walk through the opening
+      add('arch', x, z, 4.4)
+      for (let i = 0; i < 2; i += 1) add(`boulder_${i}`, ...near(3), 0.9)
+      break
+    case 'chimney':
+      add('chimney', x, z, 2.2)
+      solid(x, z, 0.8)
+      // what's left of the walls: stones in a square round it
+      for (let i = 0; i < 7; i += 1) {
+        const side = i % 4
+        const t = rng.range(-2.6, 2.6)
+        const [sx, sz] = side === 0 ? [x - 2.8, z + t] : side === 1 ? [x + 2.8, z + t] : side === 2 ? [x + t, z - 2.8] : [x + t, z + 2.8]
+        add(`boulder_${i % 2}`, sx, sz, rng.range(0.7, 1.1))
+      }
+      break
+    case 'graves':
+      for (let i = -1; i <= 1; i += 1) {
+        const gx = x + i * 1.5 + rng.range(-0.2, 0.2)
+        const gz = z + rng.range(-0.4, 0.4)
+        add(`grave_${(i + 1) % 2}`, gx, gz, 0.95)
+        solid(gx, gz, 0.3)
+      }
+      add('flower', x + rng.range(-1, 1), z + 1.1, 0.5)
+      break
+    case 'signpost':
+      add('signpost', x, z, 1.9)
+      solid(x, z, 0.25)
+      break
+    case 'bench':
+      add('bench', x, z, 2.3)
+      solid(x, z, 0.6)
+      add(`bush_${rng.int(0, 1)}`, x + 2.3, z - 1.2, 1.6)
+      break
+    case 'bell':
+      add('belltree', x, z, 7)
+      solid(x, z, 0.5)
+      break
+    case 'ribbons':
+      add('ribbontree', x, z, 7)
+      solid(x, z, 0.5)
+      break
+    case 'owl':
+      add('owltree', x, z, 5.5)
+      solid(x, z, 0.45)
+      break
+    case 'scarecrow':
+      add('scarecrow', x, z, 1.9)
+      solid(x, z, 0.3)
+      // the field gone to dry stalks
+      for (let i = 0; i < 10; i += 1) add(`bracken_${i % 2}`, ...near(5.5), rng.range(1.2, 1.7))
+      break
+    case 'mirror': {
+      const r = 2.6
+      ponds.push({ x, z, r })
+      around(7, r + 0.9, (bx, bz, i) => add(`boulder_${i % 2}`, bx, bz, rng.range(0.8, 1.2)))
+      around(3, r + 0.5, (rx, rz, i) => add(`reeds_${i % 2}`, rx, rz, 1.1))
+      break
+    }
+    case 'lantern':
+      add('stumplantern', x, z, 0.95)
+      solid(x, z, 0.4)
+      break
+    case 'birches':
+      around(7, 4.4, (bx, bz, i) => {
+        add(`birch_${i % 2}`, bx, bz, 3)
+        solid(bx, bz, 0.4)
+      })
+      for (let i = 0; i < 4; i += 1) add('flower', ...near(1.4), 0.5)
+      break
+    default:
+      break
+  }
 }
 
 /** Build one clearing's set piece, after its painting. */
@@ -344,16 +471,6 @@ function plantAvenues(c, woods, { add, solid, clearOfPaths }) {
       }
     }
   }
-}
-
-function beyondTrailEnd(woods, landmark, distance) {
-  const edge = woods.edges.find((e) => e.a === landmark.node || e.b === landmark.node)
-  if (!edge) return { x: landmark.x, z: landmark.z }
-  const pts = edge.b === landmark.node ? edge.points : [...edge.points].reverse()
-  const [ax, az] = pts[Math.max(0, pts.length - 4)]
-  const [bx, bz] = pts[pts.length - 1]
-  const len = Math.hypot(bx - ax, bz - az) || 1
-  return { x: bx + ((bx - ax) / len) * distance, z: bz + ((bz - az) / len) * distance }
 }
 
 /** The direction (radians) furthest from every path leaving the clearing. */

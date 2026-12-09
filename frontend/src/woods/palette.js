@@ -19,6 +19,10 @@ export const PALETTE = {
   trail: ['#29263a', '#322e43'],
   streambed: '#07101c',
   water: '#0f2742',
+  lake: '#0c2036', // deeper and colder than the stream
+  sand: ['#2a2528', '#332d2f', '#3d3635', '#49403c', '#564b44'],
+  wetSand: ['#1b1920', '#211e26', '#28242b'],
+  foam: '#7a84a8',
   waterHi: '#7fa9d6',
 
   // glade floors (see clearings.js)

@@ -1,12 +1,14 @@
 /**
  * The lie of the land: gently rolling ground, one larger hill, a channel the stream runs in,
- * level glades (two of them sunk into hollows, after their paintings) and dished ponds.
+ * level glades (two of them sunk into hollows, after their paintings), dished ponds, and all round
+ * the island, beaches running down into the lake (shore.js).
  * A height grid sampled once; height(x, z) interpolates it, so the walker, the ground mesh and
  * everything standing on it agree exactly. Pure JS (no Three.js).
  */
 import { closestPoint, cumulative, makeSpatialHash } from './map/geometry.js'
 import { makeRng } from './map/rng.js'
 import { themeOf } from './clearings.js'
+import { LAKE_LEVEL } from './shore.js'
 
 const STEP = 1 // grid spacing, world units
 const ROLL = 1.35 // rolling ground amplitude
@@ -51,7 +53,7 @@ export function chooseHill(woods) {
   return { x: best.x, z: best.z, r, h: 8 + r * 0.14 }
 }
 
-export function createTerrain(woods, { padding, ponds = [], hill = chooseHill(woods) }) {
+export function createTerrain(woods, { padding, ponds = [], hill = chooseHill(woods), shore = null }) {
   const rng = makeRng(`${woods.seed}/terrain`)
   const broad = makeNoise2D(rng)
   const fine = makeNoise2D(rng)
@@ -106,7 +108,8 @@ export function createTerrain(woods, { padding, ponds = [], hill = chooseHill(wo
     for (let ix = 0; ix < n; ix += 1) {
       const x = lo + ix * STEP
       const z = lo + iz * STEP
-      grid[iz * n + ix] = pondShape(x, z, gladeShape(x, z, natural(x, z))) - channel(x, z)
+      const inland = pondShape(x, z, gladeShape(x, z, natural(x, z))) - channel(x, z)
+      grid[iz * n + ix] = shore ? shore.shape(x, z, inland) : inland
     }
   }
 
@@ -124,7 +127,12 @@ export function createTerrain(woods, { padding, ponds = [], hill = chooseHill(wo
   }
 
   // water surface along the stream: just below the land it cuts through
-  const streamLevels = woods.stream.points.map(([x, z]) => gladeShape(x, z, natural(x, z)) - CHANNEL_DEPTH * 0.45)
+  // (down across the beach to the lake, then out of sight under it)
+  const streamLevels = woods.stream.points.map(([x, z]) => {
+    const banks = gladeShape(x, z, natural(x, z))
+    const level = (shore ? shore.shape(x, z, banks) : banks) - CHANNEL_DEPTH * 0.45
+    return shore ? Math.max(level, LAKE_LEVEL - 0.12) : level
+  })
 
   return {
     height,

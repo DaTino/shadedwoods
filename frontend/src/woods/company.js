@@ -16,10 +16,12 @@
  *   occupancy(clearingId)   how many others are there (lights the fire)
  *   glows(clearingId)       unnamed company to draw there (clearings you're not in)
  *   lights(at)              faint travellers on the paths: [{x, z, alpha}]
+ *   boats()                 boats on the shore: [{id, bearing, mine}] (yours, and other visitors')
  *   bounced                 ref: {id, text} when the server refused something you said
  */
 import { ref } from 'vue'
 import { shadeColor } from '../utils/colors.js'
+import { makeRng } from './map/rng.js'
 import { createSpirits } from './spirits.js'
 import { createTravelSync } from './travel.js'
 
@@ -178,6 +180,11 @@ export function createLiveCompany(world, rt) {
     lights() {
       return [] // TODO: real travellers' faint lights (design §6–7: `where` / `wisps`)
     },
+
+    boats() {
+      const mine = rt.myBoat.value?.id
+      return rt.boats.value.map((b) => ({ ...b, mine: b.id === mine }))
+    },
   }
 }
 
@@ -187,6 +194,12 @@ export function createLiveCompany(world, rt) {
 export function createDemoCompany(world, seed) {
   const sim = createSpirits(world.net, seed)
   const log = ref([])
+  // your boat, and a few others' pulled up round the shore
+  const boatRng = makeRng(`${seed}/boats`)
+  const boats = [
+    { id: 'mine', bearing: world.landing ?? 0, mine: true },
+    ...Array.from({ length: 4 }, (_, i) => ({ id: `other-${i}`, bearing: boatRng.range(0, Math.PI * 2), mine: false })),
+  ]
   const bounced = ref(null)
   let seq = 0
   let hereId = null
@@ -218,5 +231,6 @@ export function createDemoCompany(world, seed) {
     occupancy: (id) => sim.occupancy(id),
     glows: () => 0,
     lights: (at) => sim.sim.visibleFrom(at),
+    boats: () => boats,
   }
 }

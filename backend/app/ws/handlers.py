@@ -1,5 +1,6 @@
 """Handle incoming WebSocket messages: join, depart/arrive (and the classic move), say, block, disconnect."""
 import asyncio
+import secrets
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,6 +11,7 @@ from app.services.chat_service import get_recent_messages, send_message
 from app.services.world_service import get_exits, get_room, spawn, validate_move
 from app.schemas.ws import (
     blocked,
+    boats as boats_payload,
     departed,
     error,
     message as msg_payload,
@@ -81,6 +83,38 @@ def _occupancy_changed() -> None:
     if _occupancy_task and not _occupancy_task.done() and _occupancy_task.get_loop() is loop:
         return
     _occupancy_task = loop.create_task(_flush_occupancy())
+
+
+# ---- boats on the shore (woods clients: each arrives in one, and it leaves when they do) ----
+
+
+def _all_boats() -> list[dict]:
+    return [dict(c["boat"]) for c in ws_state.all_connections() if c.get("boat")]
+
+
+async def _boats_changed(exclude_connection_id: str | None = None) -> None:
+    payload = boats_payload(_all_boats())
+    for conn in ws_state.all_connections():
+        if not conn.get("woods") or not conn.get("ws") or conn["connection_id"] == exclude_connection_id:
+            continue
+        try:
+            await conn["ws"].send_json(payload)
+        except Exception:
+            pass
+
+
+async def _welcome(ws: WebSocket, conn: ws_state.ConnState) -> None:
+    await ws.send_json(
+        welcome(
+            conn["shade_id"],
+            conn["name"],
+            woods_service.woods_seed(),
+            conn["resume_token"],
+            await woods_service.occupancy(),
+            my_boat=conn.get("boat"),
+            all_boats=_all_boats(),
+        )
+    )
 
 
 def _exits_for_client(room_id: str) -> list[dict]:
@@ -163,46 +197,48 @@ async def handle_join(
     resume: str | None = None,
     resume_token: str | None = None,
 ) -> None:
-    """Place the shade (where it was, if resuming; else spawn), say where it is, notify others.
+    """Place the shade, say where it is, notify others. A repeated join just resends where it is.
 
-    A repeated join just resends where the shade is.
+    Woods clients arrive by boat at a random point on the island's shore (or, resuming, back where
+    they were, boat and all). Classic clients spawn in a clearing, as before.
     """
     conn = ws_state.get(connection_id)
     if conn:
         if conn["woods"]:
-            await ws.send_json(
-                welcome(shade_id, name, woods_service.woods_seed(), conn["resume_token"], await woods_service.occupancy())
-            )
+            await _welcome(ws, conn)
         await _send_whereabouts(ws, conn)
         return
 
     room_id: str | None = None
     trip: dict | None = None
-    restored = await woods_service.take_resume(resume, account_id) if woods and resume else None
-    if restored:
-        if restored["room_id"] and await _has_room(restored["room_id"]):
+    landing: float | None = None
+    if woods:
+        restored = await woods_service.take_resume(resume, account_id) if resume else None
+        landing = restored["landing"] if restored else None
+        if landing is None:
+            landing = woods_service.pick_landing([b["bearing"] for b in _all_boats()])
+        if restored and restored["room_id"] and await _has_room(restored["room_id"]):
             room_id = restored["room_id"]
-        elif restored["room_id"]:
+        elif restored and restored["room_id"]:
             trip = {"from": restored["room_id"], "at": _now()}  # it filled up meanwhile: you're at its edge
+        elif restored:
+            trip = {"from": restored["trip_from"], "at": restored["trip_at"] or _now(), "landing": landing}
         else:
-            trip = {"from": restored["trip_from"], "at": restored["trip_at"] or _now()}
-    if room_id is None and trip is None:
+            trip = {"from": None, "at": _now(), "landing": landing}  # on the beach, by your boat
+    else:
         room = await spawn()
-        if room is not None:
-            room_id = room["id"]
-        elif woods:
-            trip = {"from": None, "at": _now()}  # every clearing is full: start out on the paths
-        else:
+        if room is None:
             await ws.send_json(error("The woods are full right now. Try again soon.", code="woods_full"))
             return
+        room_id = room["id"]
 
     conn = ws_state.register(connection_id, shade_id, name, account_id, None, ws)
     conn["woods"] = woods
     conn["resume_token"] = resume_token
     if woods:
-        await ws.send_json(
-            welcome(shade_id, name, woods_service.woods_seed(), resume_token, await woods_service.occupancy())
-        )
+        conn["boat"] = {"id": secrets.token_hex(4), "bearing": round(landing, 4)}
+        await _welcome(ws, conn)
+        await _boats_changed(exclude_connection_id=connection_id)
     if room_id:
         await _enter(conn, room_id, ws)
     else:
@@ -245,7 +281,11 @@ async def handle_arrive(connection_id: str, room_id: str, ws: WebSocket) -> None
         await ws.send_json(error("There's no clearing there.", code="arrive_blocked", room_id=room_id))
         return
     trip = conn["trip"] or {"from": None, "at": _now()}
-    wait = woods_service.min_travel_seconds(trip["from"], room_id) - (_now() - trip["at"]).total_seconds()
+    if trip["from"] is None and trip.get("landing") is not None:
+        floor = woods_service.min_travel_from_shore(trip["landing"], room_id)  # walking up from your boat
+    else:
+        floor = woods_service.min_travel_seconds(trip["from"], room_id)
+    wait = floor - (_now() - trip["at"]).total_seconds()
     if wait > 0:
         await ws.send_json(
             error("It's a longer walk than that.", code="too_soon", room_id=room_id, retry_after=round(wait, 1))
@@ -354,7 +394,12 @@ async def handle_disconnect(connection_id: str, shade_id: str) -> None:
     await presence_service.forget(shade_id, room_id)
     if conn and conn["woods"] and conn["resume_token"]:
         trip = conn["trip"] or {}
-        await woods_service.save_resume(conn["resume_token"], conn["account_id"], room_id, trip.get("from"), trip.get("at"))
+        landing = (conn.get("boat") or {}).get("bearing")
+        await woods_service.save_resume(
+            conn["resume_token"], conn["account_id"], room_id, trip.get("from"), trip.get("at"), landing
+        )
+    if conn and conn.get("boat"):
+        await _boats_changed()  # its boat leaves with it
     if room_id:
         await _broadcast(room_id, presence_update(await presence_service.get_presence(room_id)))
         _occupancy_changed()

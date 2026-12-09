@@ -1,7 +1,8 @@
 /**
  * The forest floor as one pixel-art texture (Doom's "flats"): autumn leaf litter scattered with
  * fallen rust and gold leaves, moss along the water, dry heath on the hill, worn paths, and a
- * floor of its own for every clearing (lush moss, violet moss, worn earth, black soil, pebbles…).
+ * floor of its own for every clearing (lush moss, violet moss, worn earth, black soil, pebbles…),
+ * and round the island the beaches: sand, shingle or bare rock, wet and foamy at the water's edge.
  */
 import { makeRng } from './map/rng.js'
 import { themeOf } from './clearings.js'
@@ -9,7 +10,7 @@ import { PALETTE as P, rgb } from './palette.js'
 
 export const GROUND_PX = 3 // texels per world unit
 
-export function paintGround(woods, padding, { hill, ponds = [] } = {}) {
+export function paintGround(woods, padding, { hill, ponds = [], sites = [], shore = null } = {}) {
   const rng = makeRng(`${woods.seed}/ground`)
   const span = woods.size + padding * 2
   const W = Math.ceil(span * GROUND_PX)
@@ -53,6 +54,34 @@ export function paintGround(woods, padding, { hill, ponds = [] } = {}) {
     }
   }
 
+  // the beaches
+  if (shore) {
+    for (let pz = 0; pz < W; pz += 1) {
+      const v = pz / GROUND_PX - padding
+      for (let px = 0; px < W; px += 1) {
+        const u = px / GROUND_PX - padding
+        if (shore.od(u, v) < shore.inland) continue // well inland
+        const s = shore.at(u, v)
+        const e = s.od - s.land
+        if (e < -3) continue
+        if (e < 0) {
+          // where the trees give out, sand drifts in among the leaves
+          if (rng.next() < ((e + 3) / 3) * 0.75) put(px, pz, pick(P.sand, rng.range(0.2, 0.7)))
+          continue
+        }
+        const t = e / (s.water - s.land) // 0 where the trees end, 1 at the water
+        const grain = patch(px / GROUND_PX, pz / GROUND_PX) * 0.55 + rng.next() * 0.45
+        let c
+        if (t > 1.02) c = t > 1.4 ? '#08121d' : pick(P.wetSand, grain * 0.6)
+        else if (t > 0.94 && rng.next() < 0.45) c = P.foam // the lake's lace along the edge
+        else if (s.kind === 'sand') c = rng.next() < 0.02 ? pick(P.stone, rng.range(0.2, 0.6)) : t > 0.72 ? pick(P.wetSand, grain) : pick(P.sand, 0.25 + grain * 0.75)
+        else if (s.kind === 'shingle') c = rng.next() < 0.45 ? pick(P.stone, rng.range(0.05, 0.6)) : t > 0.7 ? pick(P.wetSand, grain) : pick(P.sand, grain * 0.7)
+        else c = rng.next() < 0.68 ? pick(P.stone, rng.range(0.02, 0.5)) : pick(P.wetSand, grain)
+        put(px, pz, c)
+      }
+    }
+  }
+
   const disc = (cx, cz, radius, color, ragged = 0.12) => {
     const r = radius * GROUND_PX
     const x0 = toPx(cx)
@@ -86,7 +115,18 @@ export function paintGround(woods, padding, { hill, ponds = [] } = {}) {
       return pick(pal, (1 - dd) * 0.7 + rng.next() * 0.45)
     }, 0.15)
   }
-  for (const l of woods.landmarks) disc(l.x, l.z, 3.2, () => pick(P.moss, rng.next() * 0.8), 0.3)
+  for (const l of woods.landmarks) if (l.kind === 'bank') disc(l.x, l.z, 3.2, () => pick(P.moss, rng.next() * 0.8), 0.3)
+
+  // each minor place's own patch of ground (sites.js)
+  const FLOORS = {
+    moss: () => pick(P.moss, 0.3 + rng.next() * 0.7),
+    earth: () => pick(P.glade.earth, rng.next()),
+    heath: (dd) => (rng.next() < 1.1 - dd ? pick(P.heath, rng.next()) : null),
+    needles: () => pick(P.bracken, rng.next() * 0.6),
+    leaves: () => (rng.next() < 0.3 ? pick(P.fallen, rng.next()) : pick(P.litter, 0.5 + rng.next() * 0.5)),
+    hearth: (dd) => (dd < 0.55 ? (rng.next() < 0.25 ? pick(P.stone, rng.range(0.1, 0.5)) : pick(P.glade.earth, rng.next())) : pick(P.litter, rng.next())),
+  }
+  for (const site of sites) disc(site.x, site.z, site.clear * 0.85, FLOORS[site.floor] || FLOORS.leaves, 0.35)
 
   // paths and trails: worn earth, lighter down the middle
   for (const e of woods.edges) {

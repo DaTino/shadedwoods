@@ -115,3 +115,15 @@ def instant_travel(monkeypatch):
     from app.services import woods_service
 
     monkeypatch.setattr(woods_service, "min_travel_seconds", lambda from_room_id, to_room_id: 0.0)
+    monkeypatch.setattr(woods_service, "min_travel_from_shore", lambda bearing, to_room_id: 0.0)
+
+
+@pytest.fixture
+def land_at(monkeypatch):
+    """land_at(bearing): every woods visitor from now on lands at this bearing (radians)."""
+    from app.services import woods_service
+
+    def _land_at(bearing: float) -> None:
+        monkeypatch.setattr(woods_service, "pick_landing", lambda taken, rng=None: bearing)
+
+    return _land_at

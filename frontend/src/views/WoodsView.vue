@@ -3,6 +3,7 @@
     v-if="ready"
     :seed="ready.seed"
     :spawn="ready.spawn"
+    :landing="ready.landing"
     :make-company="makeCompany"
     :my-name="me?.name || ''"
     :notice="shownNotice"
@@ -43,14 +44,17 @@ import { createLiveCompany } from '../woods/company.js'
 
 const { logout } = useAuth()
 const rt = useRealtime()
-const { room, me, blocked, status, notice, woodsSeed, whereKnown, sendBlock, sendUnblock, reportShade, connect, disconnect } = rt
+const { room, me, blocked, status, notice, woodsSeed, whereKnown, myBoat, sendBlock, sendUnblock, reportShade, connect, disconnect } = rt
 
-// The woods are grown once the server has said which woods (today's seed) and where you are.
-const ready = ref(null) // {seed, spawn}
+// The woods are grown once the server has said which woods (today's seed) and where you are: on the
+// shore by your boat (or, rarely, back in a clearing).
+const ready = ref(null) // {seed, spawn, landing}
 watch(
   [woodsSeed, whereKnown],
   ([seed, known]) => {
-    if (!ready.value && seed && known) ready.value = { seed, spawn: room.value?.room_id ?? null }
+    if (!ready.value && seed && known) {
+      ready.value = { seed, spawn: room.value?.room_id ?? null, landing: myBoat.value?.bearing ?? null }
+    }
   },
   { immediate: true },
 )

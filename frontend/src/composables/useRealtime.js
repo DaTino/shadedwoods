@@ -19,6 +19,8 @@ const woodsSeed = ref(null) // today's woods, from the first welcome (kept for t
 const whereKnown = ref(false) // the server has said where we are (a clearing, or on the paths)
 const occupancy = ref({}) // clearing id -> how many shades are there (batched by the server)
 const refusal = ref(null) // { seq, code, room_id, retry_after }: the server turned an arrival away
+const myBoat = ref(null) // { id, bearing }: where we landed on the shore
+const boats = ref([]) // [{ id, bearing }]: every boat on the shore, ours included
 
 const canMove = computed(
   () => status.value === 'open' && !!room.value && !moving.value && !coolingDown.value && !transitionState.value,
@@ -146,6 +148,11 @@ function handleServerMessage(data) {
       if (!woodsSeed.value) woodsSeed.value = data.woods_seed
       resumeToken = data.resume_token
       occupancy.value = data.occupancy || {}
+      myBoat.value = data.my_boat || null
+      boats.value = data.boats || []
+      break
+    case 'boats':
+      boats.value = data.boats || []
       break
     case 'departed':
       // On the paths: in no clearing, so no one to see or hear.
@@ -302,6 +309,8 @@ function disconnect() {
   whereKnown.value = false
   occupancy.value = {}
   refusal.value = null
+  myBoat.value = null
+  boats.value = []
   woodsMode = false
   resumeToken = null
 }
@@ -382,6 +391,8 @@ export function useRealtime() {
     whereKnown,
     occupancy,
     refusal,
+    myBoat,
+    boats,
     sendDepart,
     sendArrive,
     sendBlock,

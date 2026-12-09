@@ -1,5 +1,5 @@
 <template>
-  <TwilightWoods :seed="seed" spawn="clearing_1" :make-company="makeCompany" :my-name="myName" demo @regrow="regrow" />
+  <TwilightWoods :seed="seed" :landing="landing" :make-company="makeCompany" :my-name="myName" demo @regrow="regrow" />
 </template>
 
 <script setup>
@@ -13,6 +13,7 @@ const adjectives = ['Pale', 'Ash', 'Dim', 'Quiet', 'Faint', 'Misty', 'Gloam', 'S
 const nouns = ['Moth', 'Wren', 'Owl', 'Hare', 'Heron', 'Lantern', 'Ember', 'Reed', 'Wisp', 'Candle']
 const pick = (list) => list[Math.floor(Math.random() * list.length)]
 const myName = `${pick(adjectives)} ${pick(nouns)}`
+const landing = Math.random() * Math.PI * 2 // you arrive by boat, somewhere round the island
 
 const makeCompany = (world) => createDemoCompany(world, seed.value)
 

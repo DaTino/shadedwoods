@@ -278,6 +278,36 @@ Look up and the sky is the real one.
 - Tests check that the hill stays clear of the clearings, glades are level, the stream is lower than
   its banks, there are no cliffs, and generation is deterministic.
 
+### The island
+
+The woods stand on **an island in one of the Great Lakes** (`woods/shore.js`). There's no edge
+where the forest just stops:
+
+- **The coast wanders.** Left to itself, it ranges from deep bays (up to about 27 units into the
+  map's square) to long forested points (about 20 units out past it). It never cuts into anything
+  on the map: along every bearing the forest reaches at least 10 units past any path, clearing,
+  landmark, bridge, the stream or the hill. So the bays come where the woods are empty. Where the
+  stream reaches the shore it builds a little forested spit, like a delta, and runs on across the
+  beach into the lake.
+- **The beaches vary.** Along the coast, runs of sand, shingle (pebbles and stones with some
+  boulders) and boulders alternate, about 20 stretches round an island. Beaches are 2.5 to 18 units
+  wide: sandy ones wide and gentle, rocky ones narrow and steep. Sand has dune grass at the top,
+  the odd driftwood log, wet sand and a lace of foam at the water. Boulder shores are bare rock
+  with boulders, some standing out in the shallows, half under the water.
+- **The land slopes down to the water.** It starts falling about 10 units back inside the forest,
+  then crosses the beach to just above the lake, then a shelf drops away under the water. The
+  forest thins out towards the beach and stops short of it.
+- **The lake** is one sheet of water out to the horizon. It rises and falls a hand's breadth, so it
+  laps up and down the beaches, and it carries the moon's path at night. Its surface sits below the
+  deepest ground anywhere inland, so it never shows through the island. On the horizon there's open
+  water, a long low line of mainland across part of it, and a few far-off islands.
+- **You can walk the beaches** to the water's edge, but not into the lake.
+- **You arrive by boat**, somewhere on the shore, and other visitors' boats lie along the beaches
+  while they're here (§13).
+- Tests check that nothing on the map ends up on a beach or in the lake, that most islands have
+  bays, that all three kinds of shore appear in stretches with varied widths, that you can't walk
+  into the lake, that the land meets the water without cliffs, and that the stream reaches the lake.
+
 ### The real sky
 
 - **Stars where they really are.** The sky is computed for an actual time and place in the Midwest
@@ -319,9 +349,64 @@ The first time you reach a clearing, its name and a line about it rise on screen
 its colour and a swell of its light. The fireside log's prompt changes to match ("Say something by
 the pool…", "…among the ferns…", "…by the cold fire…").
 
-Trail-end landmarks (stone, mushroom ring, hollow oak, shrine, log, well) stand where the trails end,
-with a caption when you reach them. Other travellers show up as faint uncoloured lights between
-distant trees (the §7 rules). Tab opens the automap: the 2D lantern map of everywhere you've walked.
+Other travellers show up as faint uncoloured lights between distant trees (the §7 rules; only the
+offline demo has them so far).
+
+### Minor places
+
+Between the nine clearings and Moonrise Knoll, every day's woods have **9 to 12 minor places**
+(`woods/sites.js`), each a different kind. Some stand where trails end. The rest are set in the
+emptiest stretches of woods, well off the paths, so wandering away from the paths finds things.
+Placement greedily takes the open spot furthest from every clearing, the summit and the places
+already placed. Each place keeps a small glade clear of trees, with its own patch of ground. The
+first time you come close, its name and a line rise on screen (smaller than a clearing's). After
+that its name shows quietly while you're near.
+
+| Place | Line | Notes |
+|---|---|---|
+| The Standing Stone | furred with moss, and older than the paths | also at trail ends |
+| The Mushroom Ring | pale caps in a perfect circle | also at trail ends |
+| The Hollow Oak | wide enough to sit inside, out of the wind | also at trail ends |
+| The Little Shrine | someone still keeps one candle lit | also at trail ends; a small warm light |
+| The Fallen Oak | soft with moss, and full of small lives | also at trail ends |
+| The Old Well | still holding water, and the moon in it | also at trail ends |
+| The Gate to Nowhere | a stone arch, standing alone | it always turns to face you, so you always walk through it |
+| The Lone Chimney | it stands where a cottage was | wall stones in a square round it, crimson creeper |
+| The Nameless Stones | three leaning stones, their names worn away | a pale wisp drifts over them |
+| The Blank Signpost | its arms have weathered blank; the paths here move | a nod to the daily reshuffle |
+| A Quiet Bench | weathered grey, facing nothing in particular | somewhere to stop |
+| The Bell Oak | a bell hangs from a bough; no one rings it | |
+| The Wishing Tree | tied all over with faded ribbons | other people were here once |
+| The Owl's Pine | something up there watches, and does not blink | its eyes glow in the dark |
+| The Scarecrow | still keeping a field the woods took back | a patch of dry heath and stalks |
+| The Mirror Pool | a small black pool that holds the whole sky | real water (moon glade), fireflies; never on the hill |
+| The Left Lantern | someone set it down here, and it is still burning | a warm light you can see through the trees; moths |
+| The Birch Ring | seven birches in a circle, white as bone | |
+
+The lit ones (the left lantern, the shrine's candle) take the light slots the clearings leave
+free, nearest first, so at night they're lures between the trees.
+
+### The map
+
+Tab opens **the map, drawn on parchment** (`woods/parchment.js`). It's a sheet of aged paper
+(mottled, fibrous, folded in four, with singed, deckled edges). It has a ruled frame, a title, the
+day it grew, a compass rose and a scale of fifty paces. The woods are drawn on it in sepia ink:
+
+- the island's coast, the lake washed in round it with wave-lines that follow the shore (fainter
+  further out, broken here and there), and the beaches stippled: fine dots for sand, pebbles for
+  shingle, boulders on the rocky stretches. A compass rose sits out on the water.
+- dashed paths and dotted trails, the stream as a blue-grey wash between inked banks with ripples
+- plank bridges and stepping stones, ponds, hachures down the hill, and a cairn on the knoll
+- every tree as a small drawing (pine, broadleaf, bare branches), standing stones and boulders
+- each clearing as a ring of tufts round a fire, lantern or pool, and each minor place as its own
+  little drawing in a small clearing of paper
+- your walk as faint red dots, and you as a red arrow
+
+All of that is inked once into a hidden layer. **Only what you've explored shows.** Ground within
+about 24 units of where you've walked is revealed with soft, ragged edges. Newly explored ground
+inks itself in over a second or so when you open the map, as if drawn while you look. Names appear
+once you've found the place. What you've explored is kept on your device (localStorage) for that
+day's woods only, and a new day starts a fresh sheet. The server never sees it (§7).
 
 **How it's drawn, Doom-style:**
 
@@ -390,10 +475,29 @@ you're in a clearing. On touch, drag on the left side to walk and on the right s
 
 The woods are the main view. What the server does now, and what changed from the sketch in §6:
 
-**Joining.** A woods client joins with `join {woods: true}`. The server answers with a `welcome`:
-your shade id and name, today's **woods seed**, a **resume token**, and every clearing's occupancy.
-Then it sends a `room_snapshot` (you start in a clearing, as before), or `departed` if you start on
-the paths. The client grows the woods from the seed, so everyone walks the same woods today.
+**Joining: you arrive by boat.** A woods client joins with `join {woods: true}`. The server answers
+with a `welcome`: your shade id and name, today's **woods seed**, a **resume token**, every
+clearing's occupancy, **your boat** (`{id, bearing}`) and **every boat on the shore**. Then it
+sends `departed {from_room_id: null}`: you're on the beach, in no clearing. The client grows the
+woods from the seed, so everyone walks the same woods today. You start beside your boat facing
+inland, under the line *you have come ashore on the island*. (Classic clients still spawn in a
+clearing.)
+
+**Boats.** Each woods visitor's boat is pulled up at a bearing (radians round the island) that the
+server picks at random, keeping it clear of the boats already there. Every client finds the same
+beach along that bearing (`landingAt` in `woods/shore.js`), at the water's edge with its bow up
+the beach, nudged along the shore if the stream comes out there. When anyone lands or leaves, woods
+clients get `boats {boats: [{id, bearing}]}`. A boat leaves when its visitor disconnects, and is put
+back where it was if they resume. Boats are anonymous: a random id and a bearing, nothing that ties
+one to a shade. They're drawn Doom-style, side-on or end-on depending on where you're looking from,
+with a small lantern at the stern so you can spot them along a dark beach. They're solid to walk
+into. Your own boat is marked on your map.
+
+**Walking in from the boat takes time too.** The first arrival from the shore must take at least the
+walk from anywhere your boat could lie along its bearing (between the deepest bay and the longest
+point, `woods_service.SHORE_INNER/OUTER`) to the clearing. A modified client can't land and
+step straight into a clearing across the island. `minTravelFromShore` in `woods/travel.js` mirrors
+it, and a test checks it never exceeds the real walk on generated islands.
 
 **The seed** is `<date>-<6 hex>`: the date in US Central standard time (the woods regrow at
 midnight), plus an HMAC of the date with the server's secret. You can't grow tomorrow's woods
@@ -420,7 +524,8 @@ to at most one update every 2 s. That's counts only, no names or ids. It brighte
 light and shows as unnamed lights round its fire when you're near. Names appear once you arrive.
 
 **Dropped connections.** When a woods client's socket closes, the server keeps where that shade was
-(its clearing, or the clearing it left and when) under the connection's resume token for 2 minutes.
+(its clearing, or the clearing it left and when, and where its boat lies) under the connection's
+resume token for 2 minutes.
 A reconnect with `join {woods: true, resume}` puts you back there with the walk's clock still
 running. Tokens are random, single-use, and only work for the same account. A new connection is
 still a new shade with a new name, as before.
@@ -441,7 +546,7 @@ cd frontend
 npm run dev
 # 2.5D woods:  http://localhost:5173/prototype/woods        (?seed=anything for other woods)
 # 2D map:      http://localhost:5173/prototype/paths
-npm test        # generator, navigation, terrain, sky, travel, layout and collision tests
+npm test        # generator, navigation, terrain, island, sky, travel, minor places, layout and collision tests
 ```
 
 No login or backend is needed for these two. In the offline woods, Tools sets the sky time and place,
@@ -458,6 +563,9 @@ All under `frontend/src/`:
 | `woods/travel.js` | The walking-time floor, and keeping the server in step as you walk in and out of glades |
 | `woods/terrain.js` | The land: rolling ground, the hill, glade bowls, the stream channel, ponds |
 | `woods/clearings.js` | Each clearing's theme: floor, set piece, light, air, particles, gateway markers |
+| `woods/sites.js` | The 9–12 minor places: kinds, words, and where they go each day |
+| `woods/parchment.js` | The map: parchment, the woods in ink, revealed as you explore |
+| `woods/shore.js` | The island: the coast, the beaches, the lake's level, and where you can walk |
 | `woods/layout.js` | Where every tree, prop, set piece and light stands, and what blocks you |
 | `woods/controller.js` | Free-roam movement, looking up and down, and collision (trunks, water, bridges, edges) |
 | `woods/sprites.js` / `ground.js` | Procedural pixel-art sprites, the distant treeline, and the forest floor |
