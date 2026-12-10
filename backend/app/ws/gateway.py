@@ -19,6 +19,7 @@ from app.schemas.ws import (
     WsArrive,
     WsBlock,
     WsDepart,
+    WsGame,
     WsJoin,
     WsMove,
     WsSay,
@@ -27,6 +28,7 @@ from app.schemas.ws import (
 )
 from app.services import moderation_service, presence_service, woods_service
 from app.services.persona_service import generate_shade_name
+from app.ws import games
 from app.ws.handlers import (
     handle_arrive,
     handle_block,
@@ -126,6 +128,8 @@ async def websocket_endpoint(
                     await handle_depart(connection_id, websocket)
                 elif isinstance(msg, WsArrive):
                     await handle_arrive(connection_id, msg.room_id, websocket)
+                elif isinstance(msg, WsGame):
+                    await games.handle(connection_id, msg.game, msg.action, msg.angle, websocket)
                 elif isinstance(msg, WsMove):
                     await handle_move(connection_id, msg.to_room_id, websocket)
                 elif isinstance(msg, WsSay):

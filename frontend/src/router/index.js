@@ -13,6 +13,9 @@ const router = createRouter({
     // Prototypes, no login: the woods offline with simulated spirits, and the 2D lantern map.
     { path: '/prototype/woods', name: 'woods-demo', component: () => import('../prototype/WoodsDemo.vue') },
     { path: '/prototype/paths', name: 'paths-prototype', component: () => import('../prototype/paths/PathsPrototype.vue') },
+    // Every game in the woods, to playtest; and every sound they make, to listen to and tune.
+    { path: '/prototype/arcade', name: 'arcade', component: () => import('../prototype/Arcade.vue') },
+    { path: '/prototype/sounds', name: 'sound-check', component: () => import('../prototype/SoundCheck.vue') },
     { path: '/:pathMatch(.*)*', redirect: '/' },
   ],
 })

@@ -2,6 +2,19 @@
   <div class="tw">
     <canvas ref="glCanvas" class="tw__gl" @pointerdown="onPointerDown" />
     <div ref="labelsEl" class="tw__labels" aria-hidden="true" />
+    <!-- Join the Stars draws on the sky through this, at the woods' own pixel size -->
+    <canvas
+      v-show="woodsGame === 'stars'"
+      ref="overlayEl"
+      class="tw__overlay"
+      :width="overlay.w"
+      :height="overlay.h"
+      :style="{ width: `${overlay.w * overlay.scale}px`, height: `${overlay.h * overlay.scale}px` }"
+      @pointerdown="onOverlayPointer($event, true)"
+      @pointermove="onOverlayPointer($event, null)"
+      @pointerup="onOverlayPointer($event, false)"
+      @pointercancel="onOverlayPointer($event, false)"
+    />
     <div v-if="flash" :key="flash.id" class="tw__flash" :style="{ '--flash': flash.color }" aria-hidden="true" />
 
     <p v-if="failed" class="tw__failed">{{ failed }}</p>
@@ -29,6 +42,7 @@
       <div class="tw__hud-buttons">
         <button type="button" :aria-pressed="mapOpen" @click="toggleMap">Map <kbd>Tab</kbd></button>
         <button type="button" :aria-pressed="toolsOpen" @click="toolsOpen = !toolsOpen">Tools</button>
+        <button type="button" :aria-pressed="journalOpen" @click="journalOpen = !journalOpen">Journal <kbd>J</kbd></button>
         <slot name="hud" />
       </div>
     </header>
@@ -36,7 +50,7 @@
     <canvas v-show="mapOpen" ref="mapCanvas" class="tw__map" @pointerdown.stop="toggleMap" />
 
     <Transition name="chat">
-      <section v-if="here && !mapOpen" class="tw__chat" aria-label="Clearing chat">
+      <section v-if="here && !mapOpen && !cabinet && !skipHud.active && !woodsGame" class="tw__chat" aria-label="Clearing chat">
         <div ref="logEl" class="tw__log" role="log" aria-live="polite">
           <p v-if="!visibleLog.length" class="tw__quiet">{{ chatState.open ? quietLine : chatState.note }}</p>
           <p v-for="m in visibleLog" :key="m.id" class="tw__line" :style="{ opacity: m.opacity }">
@@ -104,6 +118,11 @@
         How far you can see
         <input v-model.number="visibility" type="range" min="0.6" max="1.6" step="0.05" />
       </label>
+      <label>
+        Sound
+        <input v-model.number="volume" type="range" min="0" max="1" step="0.05" :disabled="muted" />
+      </label>
+      <label class="tw__check"><input v-model="muted" type="checkbox" /> Quiet</label>
       <template v-if="demo">
         <form class="tw__row" @submit.prevent="emit('regrow', seedInput.trim() || todaySeed())">
           <input v-model="seedInput" aria-label="Seed" spellcheck="false" />
@@ -119,10 +138,46 @@
       <p v-else class="tw__muted">Today's woods: {{ seed }}. They regrow at midnight.</p>
     </aside>
 
-    <p v-if="!here && !mapOpen" class="tw__hint">
-      <span class="tw__wide">W/S walk · A/D turn · Q/E sidestep · Shift run · drag or R/F to look up and down · Tab map</span>
+    <p v-if="!here && !mapOpen && !gamePrompt && !skipHud.active && !woodsGame" class="tw__hint">
+      <span class="tw__wide">W/S walk · A/D turn · Q/E sidestep · Shift run · drag or R/F to look up and down · Tab map · J journal</span>
       <span class="tw__narrow">Left side: drag to walk · right side: drag to look</span>
     </p>
+
+    <!-- the woods' small games -->
+    <button
+      v-if="gamePrompt && !cabinet && !skipHud.active && !woodsGame && !mapOpen"
+      type="button"
+      class="tw__play"
+      :class="{ 'tw__play--off': !gamePrompt.available }"
+      :disabled="!gamePrompt.available"
+      @click="openGame"
+    >
+      <template v-if="gamePrompt.available"><kbd>Space</kbd> {{ gamePrompt.label }}</template>
+      <template v-else>{{ gamePrompt.note }}</template>
+    </button>
+    <SkippingHud v-if="skipHud.active" :hud="skipHud.state" :note="SKIPPING.fieldNote" />
+    <WoodsGameHud
+      v-if="woodsGame && woodsHud"
+      :title="woodsGame === 'stars' ? STARS.title : LEAF_BOATS.title"
+      :lines="woodsLines"
+      :meter="woodsMeter"
+      :end="woodsHud.end"
+      :help="woodsGame === 'stars' ? STARS.help : LEAF_BOATS.help"
+      :note="woodsGame === 'stars' ? STARS.fieldNote : LEAF_BOATS.fieldNote"
+    />
+    <Cabinet
+      v-if="cabinet"
+      :key="cabinet.key"
+      :game="cabinet.game"
+      :place="cabinet.place"
+      :day="day"
+      :bests="bests"
+      :traces="traces"
+      :storage="journalStorage"
+      :extra="cabinet.extra"
+      @close="closeGame"
+    />
+    <Journal v-if="journalOpen" :games="JOURNAL_GAMES" :day="day" :storage="journalStorage" @close="journalOpen = false" />
   </div>
 </template>
 
@@ -145,8 +200,24 @@ import { createUniforms, MAX_LIGHTS, POST_FRAG, POST_VERT } from './shading.js'
 import { createWorld } from './scene.js'
 import { buildAtlas, paintTreeline } from './sprites.js'
 import { chooseHill, createTerrain } from './terrain.js'
-import { lightingFor, moonPhaseName, momentsOf, PLACES, skyAt } from './sky/astro.js'
+import { lightingFor, moonPhaseName, momentsOf, PLACES, raDecToVector, skyAt, toWorld } from './sky/astro.js'
+import starData from './sky/stars.json'
 import { DEPART_MARGIN } from './travel.js'
+import Cabinet from './games/Cabinet.vue'
+import Journal from './games/Journal.vue'
+import SkippingHud from './games/SkippingHud.vue'
+import WoodsGameHud from './games/WoodsGameHud.vue'
+import { createBests } from './games/bests.js'
+import { journalFor, practiceStorage, recordRound } from './games/journal.js'
+import { createLeafBoats, LEAF_BOATS } from './games/leafboats.js'
+import { cairnSpots, findGameAt } from './games/places.js'
+import { createSkipping, SKIPPING } from './games/skipping.js'
+import { gameById, JOURNAL_GAMES } from './games/registry.js'
+import { sound } from './games/sound.js'
+import { createStars, STARS } from './games/stars.js'
+import { createTraces } from './games/traces.js'
+import { createTraceView } from './games/traceview.js'
+
 
 /**
  * The 2.5D woods: renders the day's woods from a seed and lets you roam them. Who else is there comes
@@ -165,6 +236,10 @@ const props = defineProps({
   demo: { type: Boolean, default: false },
   /** {id, text}: something to tell the user (connection trouble, server notices). */
   notice: { type: Object, default: null },
+  /** The arcade: carry you to this game's spot (and to night, if it needs the dark). Demo only. */
+  play: { type: String, default: null },
+  /** Keep scores and keepsakes in the arcade's practice journal, not your real one. */
+  practice: { type: Boolean, default: false },
 })
 const emit = defineEmits(['select-shade', 'regrow'])
 
@@ -190,6 +265,50 @@ const dither = ref(true)
 const visibility = ref(1)
 const draft = ref('')
 const company = shallowRef(null)
+// the small games
+const cabinet = shallowRef(null) // {key, game, place, extra}
+const journalOpen = ref(false)
+const gamePrompt = ref(null) // {id, label, available, note, ...}
+const skipHud = shallowRef({ active: false, state: {} })
+const woodsGame = ref(null) // 'stars' | 'leafboats', while one plays out in the woods
+const woodsHud = shallowRef(null)
+const overlayEl = ref(null)
+const overlay = ref({ w: 4, h: 4, scale: 1 })
+const traces = computed(() => createTraces({ live: !props.demo, seed: props.seed }))
+const journalStorage = props.practice ? practiceStorage : globalThis.localStorage
+const woodsInput = { pressed: false, taps: new Set(), pointer: null }
+let woodsSpot = null
+let tracesAt = -Infinity
+let frameDt = 0
+let warmth = 0 // tonight's jars of fireflies, warming the pool's light
+let carried = false
+const woodsLines = computed(() => {
+  const h = woodsHud.value
+  if (!h) return []
+  if (woodsGame.value === 'stars') {
+    const tally = `${h.joined} joined · ${h.score}`
+    if (h.phase === 'figure') return [h.figure || 'Join the figure', tally, ...(h.shower ? [h.shower] : [])]
+    return [h.message || 'Look up…', tally]
+  }
+  if (h.phase === 'pick') return [`Choose a leaf: ← oak (quick but twitchy) or maple (steady but slow) →`, `Now: ${h.leaf} · Space to drop it`]
+  return [`${h.toGo} to go · ${h.time.toFixed(1)}s`, h.seeds ? `${h.seeds} seed${h.seeds === 1 ? '' : 's'} gathered` : 'puff ← → to steer']
+})
+const woodsMeter = computed(() => {
+  const h = woodsHud.value
+  if (!h) return null
+  if (woodsGame.value === 'stars') return h.phase === 'figure' ? h.time / h.timeMax : null
+  return h.phase === 'float' ? 1 - h.toGo / Math.max(1, h.total) : null
+})
+const day = computed(() => props.seed.slice(0, 10))
+const bests = computed(() => createBests({ live: !props.demo, seed: props.seed }))
+const audio = sound()
+const volume = ref(audio.volume)
+const muted = ref(audio.muted)
+watch([volume, muted], ([v, m]) => audio.set({ volume: v, muted: m }))
+let skipPressed = false
+let skipPlace = null // the beach (or pool) you're skipping from
+let promptAt = 0
+let cabinetKey = 0
 const timeMode = ref('live') // live | lapse | fixed
 const placeId = ref(PLACES[0].id)
 const skyText = ref('')
@@ -270,6 +389,12 @@ function spawnPoint(woods, layout, id) {
 }
 
 function build() {
+  world?.skipping?.dispose()
+  world?.stars?.dispose()
+  world?.leafboats?.dispose()
+  world?.traceView?.dispose()
+  woodsGame.value = null
+  woodsHud.value = null
   world?.view.dispose()
   saveMemory()
   const woods = generateWoods(props.seed)
@@ -311,6 +436,26 @@ function build() {
   camY = null
   clearLabels()
   company.value = props.makeCompany(world)
+  world.skipping = createSkipping({
+    scene: view.scene,
+    terrain,
+    layout,
+    woods,
+    sound: audio,
+    light: () => light,
+    finish: finishSkip,
+  })
+  skipHud.value = { active: false, state: world.skipping.hud }
+  world.stars = createStars({ catalogue: starData.stars, sound: audio, traces: traces.value, day: day.value, storage: journalStorage, finish: (r) => finishWoods('stars', 'knoll', r) })
+  world.leafboats = createLeafBoats({ scene: view.scene, terrain, woods, sound: audio, traces: traces.value, day: day.value, finish: (r) => finishWoods('leafboats', woodsSpot?.place, r) })
+  world.cairns = cairnSpots({ shore, stream: woods.stream, summit: layout.summit })
+  world.traceView = createTraceView({ scene: view.scene, traces: traces.value, terrain, shore, stream: woods.stream, cairns: world.cairns })
+  tracesAt = -Infinity
+  if (props.play && props.demo && !carried) {
+    carried = true
+    nextTick(() => carryTo(props.play))
+    return
+  }
   if (props.landing != null && !props.spawn) bannerFor('The Twilight Woods', 'you have come ashore on the island', 5600)
 }
 
@@ -398,6 +543,7 @@ function resize() {
   const lw = Math.ceil(w / scale)
   const lh = Math.ceil(h / scale)
   lowRes.setSize(lw, lh)
+  overlay.value = { w: lw, h: lh, scale }
   post.material.uniforms.uLowRes.value.set(lw, lh)
   camera.aspect = lw / lh
   // On tall (portrait) screens, widen the view so you can still see around you (~62° across).
@@ -619,6 +765,11 @@ function updateDynamic() {
     if (along) dyn.add('boat_end', boat.x, y, boat.z, 1.45)
     else dyn.add('boat_side', boat.x, y, boat.z, 3.4, { flip: Math.sin(view) > 0 })
   }
+  world.skipping?.draw(dyn)
+  if (woodsGame.value === 'leafboats') {
+    world.leafboats.update(frameDt, { left: woodsInput.taps.has('left'), right: woodsInput.taps.has('right'), pressed: woodsInput.pressed }, dyn)
+  }
+  world.traceView.update(dyn, { x: cam.x, z: cam.z }, time, light.day) // cairns left standing, lanterns on the lake
   dyn.commit()
 }
 
@@ -647,7 +798,8 @@ function updateLights(dt) {
     const y = terrain.height(h.x, h.z) + 1.1
     L[i + 1].set(h.x, y, h.z, theme.light.radius + Math.min(people, 6) * 2 + swell * 10) // company and arrival brighten it
     const k = flicker * (1 + swell * 0.8) * (1 - light.day * 0.6)
-    C[i + 1].setRGB(theme.light.color[0] * k, theme.light.color[1] * k, theme.light.color[2] * k)
+    const c = h.clearing === 'clearing_1' && warmth > 0 ? mix(theme.light.color, [1.5, 1.1, 0.55], warmth * 0.6) : theme.light.color
+    C[i + 1].setRGB(c[0] * k, c[1] * k, c[2] * k)
     if (h.focal.startsWith('lantern') || h.focal.endsWith('fire')) lanterns.push({ h, y, d: Math.hypot(h.x - st.x, h.z - st.z) })
   })
   // the minor places that glow (a left lantern, a shrine's candle), nearest first, in the lights left over
@@ -758,7 +910,28 @@ function frame(t) {
     strafe: (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0),
     run: k('ShiftLeft') || k('ShiftRight'),
   }
-  const st = ctrl.update(dt, mapOpen.value ? {} : input)
+  const playing = cabinet.value || skipHud.value.active || journalOpen.value || woodsGame.value
+  if (skipHud.value.active && (input.forward || input.turn || input.strafe)) stopSkipping() // walking away stops it
+  const st = ctrl.update(dt, mapOpen.value || playing ? {} : input)
+  if (woodsGame.value === 'stars') {
+    // look up toward the figure
+    const look = world.stars.look
+    if (look) {
+      const yaw = Math.atan2(look[2], look[0])
+      const pitch = Math.max(-0.6, Math.min(1.35, Math.asin(look[1])))
+      const k = Math.min(1, dt * 2.5)
+      st.yaw += (((yaw - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k
+      st.pitch += (pitch - st.pitch) * k
+    }
+  }
+  if (skipHud.value.active) {
+    world.skipping.update(dt, { pressed: skipPressed })
+    skipPressed = false
+  }
+  if (t - promptAt > 150 && !playing) {
+    promptAt = t
+    gamePrompt.value = findGame()
+  }
   const lookKeys = (k('KeyR') || k('PageUp') ? 1 : 0) - (k('KeyF') || k('PageDown') ? 1 : 0)
   if (lookKeys) ctrl.lookBy(lookKeys * 1.2 * dt)
 
@@ -766,21 +939,34 @@ function frame(t) {
   camY = camY === null ? eye : camY + (eye - camY) * Math.min(1, dt * 12)
   camera.position.set(st.x, camY, st.z)
   camera.rotation.set(st.pitch, -st.yaw - Math.PI / 2, 0)
+  const leafView = woodsGame.value === 'leafboats' ? world.leafboats.view : null
+  if (leafView) {
+    // follow the leaf downstream, from just above
+    camera.position.set(...leafView.from)
+    camera.lookAt(...leafView.at)
+  }
 
   advanceSky(dt)
   const fog = applyAtmosphere()
   world.view.sky.update(sky, light, camera.position, time, fog)
 
   company.value.update(dt, here.value, { x: st.x, z: st.z })
+  frameDt = dt
   updateDynamic()
+  lookForTraces()
   updateLights(dt)
-  uniforms.uCam.value.set(st.x, camY, st.z)
+  uniforms.uCam.value.copy(camera.position)
   uniforms.uTime.value = time
 
   renderer.setRenderTarget(lowRes)
   renderer.render(world.view.scene, camera)
   renderer.setRenderTarget(null)
   renderer.render(post.scene, post.camera)
+  if (woodsGame.value === 'stars') playStars(dt)
+  if (woodsHud.value?.end && (woodsInput.pressed || woodsInput.pointer?.tapped)) replayWoods()
+  woodsInput.pressed = false
+  woodsInput.taps.clear()
+  if (woodsInput.pointer) woodsInput.pointer.tapped = false
 
   checkPlaces()
   placeLabels()
@@ -806,6 +992,199 @@ function frame(t) {
   }
 }
 
+// ---------------------------------------------------------------- the small games
+
+/** Is there a game to play here? (Where each game is found: games/places.js.) */
+function findGame() {
+  const st = world.ctrl.state
+  return findGameAt({
+    at: { x: st.x, z: st.z, yaw: st.yaw },
+    here: here.value,
+    chatOpen: chatState.value.open,
+    atSummit: atSummit.value,
+    summit: world.layout.summit,
+    day: light.day,
+    sites: world.layout.sites,
+    cairns: world.cairns,
+    myBoat: boatsOnShore().find((b) => b.mine) ?? null,
+    skipping: world.skipping,
+    leafboats: world.leafboats,
+  })
+}
+
+function openGame() {
+  const game = gamePrompt.value
+  if (!game?.available || cabinet.value || skipHud.value.active || woodsGame.value) return
+  audio.wake()
+  keys.clear()
+  if (game.id === 'skipping') {
+    skipPlace = game.spot.place
+    world.skipping.start(game.spot)
+    skipHud.value = { active: true, state: world.skipping.hud }
+    return
+  }
+  if (game.id === 'stars' || game.id === 'leafboats') {
+    woodsSpot = game
+    startWoods(game.id)
+    return
+  }
+  const entry = gameById(game.id)
+  if (!entry) return
+  const extra =
+    game.id === 'runebreak'
+      ? { net: company.value.runebreakNet() }
+      : game.id === 'darkness'
+        ? { shades: 1 + company.value.occupancy(here.value?.id) }
+        : game.id === 'rowing'
+          ? { landing: props.landing }
+          : {}
+  cabinetKey += 1
+  cabinet.value = { key: cabinetKey, game: entry.game, place: game.place, extra }
+}
+
+function closeGame() {
+  const id = cabinet.value?.game.id
+  cabinet.value = null
+  keys.clear()
+  if (id === 'cairn' || id === 'rowing') world.traceView.refresh() // see what you left
+}
+
+// the games played out in the woods: the stars over the knoll, a leaf on the stream
+
+function startWoods(id) {
+  woodsInput.pointer = null
+  if (id === 'stars') {
+    world.stars.start({
+      dirOf: (i) => {
+        const star = starData.stars[i]
+        return toWorld(sky.eqjToWorld, raDecToVector(star[0], star[1]))
+      },
+      date: new Date(skyClock),
+    })
+    woodsHud.value = world.stars.hud
+  } else {
+    world.leafboats.start(woodsSpot.spot)
+    woodsHud.value = world.leafboats.hud
+  }
+  woodsGame.value = id
+}
+
+function replayWoods() {
+  const id = woodsGame.value
+  if (!id) return
+  if (id === 'stars') world.stars.stop()
+  else world.leafboats.stop()
+  if (id === 'stars') tracesAt = -Infinity // your lines join tonight's sky
+  startWoods(id)
+}
+
+function stopWoodsGame() {
+  if (woodsGame.value === 'stars') {
+    world.stars.stop()
+    world.ctrl.state.pitch = 0
+    tracesAt = -Infinity
+  }
+  if (woodsGame.value === 'leafboats') world.leafboats.stop()
+  woodsGame.value = null
+  woodsHud.value = null
+  keys.clear()
+}
+
+const projected = new THREE.Vector3()
+/** A direction in the sky to a pixel on the stars' overlay. */
+function projectToOverlay(dir) {
+  projected.set(dir[0], dir[1], dir[2]).multiplyScalar(400).add(camera.position).project(camera)
+  const { w, h } = overlay.value
+  return {
+    x: ((projected.x + 1) / 2) * w,
+    y: ((1 - projected.y) / 2) * h,
+    visible: projected.z < 1 && Math.abs(projected.x) < 1.2 && Math.abs(projected.y) < 1.2,
+  }
+}
+
+function playStars(dt) {
+  const size = [overlay.value.w, overlay.value.h]
+  world.stars.update(dt, woodsInput, projectToOverlay, size)
+  const g = overlayEl.value?.getContext('2d')
+  if (g) world.stars.draw(g, projectToOverlay, size)
+}
+
+function onOverlayPointer(e, down) {
+  const rect = overlayEl.value.getBoundingClientRect()
+  const x = ((e.clientX - rect.left) / rect.width) * overlay.value.w
+  const y = ((e.clientY - rect.top) / rect.height) * overlay.value.h
+  const was = woodsInput.pointer?.down ?? false
+  woodsInput.pointer = { x, y, down: down === null ? was : down, tapped: down === true || woodsInput.pointer?.tapped }
+  if (down) {
+    audio.wake()
+    overlayEl.value.setPointerCapture?.(e.pointerId)
+  }
+}
+
+/** A round in the woods is over: into the journal, and tonight's best here. */
+async function finishWoods(game, place, { score, keepsake }) {
+  const result = recordRound(game, { day: day.value, score, keepsake }, journalStorage)
+  const tonight = place ? await bests.value.submit(game, place, score) : null
+  return { newBest: result.newBest && result.plays > 1, newToday: result.newToday, tonight }
+}
+
+/** Now and then, see what tonight's play has left: lines in the sky, the pool's warmth. */
+function lookForTraces() {
+  if (time - tracesAt < 120) return
+  tracesAt = time
+  const t = traces.value
+  const view = world.view
+  t.list('stars', 'knoll').then((list) => {
+    const counts = new Map()
+    for (const { data } of list) {
+      const lines = data?.line ? [[...data.line, data.count ?? 1]] : (data?.lines ?? []).map((l) => [...l, 1])
+      for (const [a, b, n] of lines) {
+        const k = a < b ? `${a}-${b}` : `${b}-${a}`
+        counts.set(k, (counts.get(k) ?? 0) + n)
+      }
+    }
+    if (world?.view === view) view.sky.setLines([...counts].map(([k, count]) => ({ a: +k.split('-')[0], b: +k.split('-')[1], count })))
+  })
+  t.tally('fireflyjar', 'clearing_1').then((n) => (warmth = Math.max(0, Math.min(1, (n ?? 0) / 300))))
+}
+
+/** The arcade sent you: go to the game's spot (and to night, if it needs the dark). */
+function carryTo(id) {
+  const { ctrl, layout, woods } = world
+  const st = ctrl.state
+  const put = (x, z, yaw) => Object.assign(st, { x, z, yaw, pitch: 0 })
+  if (id === 'stars') {
+    put(layout.summit.x + 0.6, layout.summit.z + 0.6, 0)
+    setMoment('midnight')
+    bannerFor(SUMMIT_NAME, 'carried here from the arcade, at midnight', 4000)
+  } else if (id === 'leafboats') {
+    const b = woods.bridges.find((br) => br.kind === 'bridge')
+    if (b) put(b.x, b.z, b.angle)
+    bannerFor('A footbridge', 'carried here from the arcade', 4000)
+  } else if (id === 'skipping') {
+    for (let k = 0; k < 64; k += 1) {
+      const land = landingAt(layout.shore, woods.stream, (k / 64) * Math.PI * 2 - Math.PI)
+      if (layout.shore.at(land.stand.x, land.stand.z).kind !== 'sand') continue
+      put(land.stand.x, land.stand.z, land.stand.yaw + Math.PI) // facing the water
+      break
+    }
+    bannerFor('A sandy beach', 'carried here from the arcade', 4000)
+  }
+}
+
+function stopSkipping() {
+  world.skipping.stop()
+  skipHud.value = { active: false, state: world.skipping.hud }
+}
+
+/** A thrown stone has settled: into the journal, and tonight's best on this beach. */
+async function finishSkip({ score, keepsake }) {
+  const place = skipPlace
+  const result = recordRound('skipping', { day: day.value, score, keepsake }, journalStorage)
+  const tonight = place ? await bests.value.submit('skipping', place, score) : null
+  return { newBest: result.newBest && result.plays > 1, newToday: result.newToday, tonight, best: journalFor('skipping', day.value, journalStorage).best?.score }
+}
+
 // ---------------------------------------------------------------- chat
 
 function say() {
@@ -825,6 +1204,43 @@ function toggleMap() {
 function onKeyDown(e) {
   if (document.activeElement === inputEl.value) return
   if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return
+  if (cabinet.value || journalOpen.value) return // they have their own keys
+  if (woodsGame.value) {
+    if (e.code === 'Escape') {
+      stopWoodsGame()
+      return
+    }
+    const dir = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down' }[e.code]
+    if (dir || e.code === 'Space') e.preventDefault()
+    if (e.repeat) return
+    if (dir) woodsInput.taps.add(dir)
+    if (e.code === 'Space') {
+      woodsInput.taps.add('button')
+      woodsInput.pressed = true
+    }
+    return
+  }
+  if (skipHud.value.active) {
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (!e.repeat) skipPressed = true
+      return
+    }
+    if (e.code === 'Escape') {
+      stopSkipping()
+      return
+    }
+  }
+  if (e.code === 'Space' && gamePrompt.value?.available && !mapOpen.value) {
+    e.preventDefault()
+    openGame()
+    return
+  }
+  if (e.code === 'KeyJ' && !mapOpen.value) {
+    journalOpen.value = true
+    keys.clear()
+    return
+  }
   if (e.code === 'Tab' || e.code === 'KeyM') {
     e.preventDefault()
     toggleMap()
@@ -848,6 +1264,17 @@ function onKeyUp(e) {
 }
 
 function onPointerDown(e) {
+  if (woodsGame.value === 'leafboats') {
+    // tap the left or right of the screen to puff (and, while choosing, to choose and drop)
+    const side = e.clientX < window.innerWidth / 2 ? 'left' : 'right'
+    woodsInput.taps.add(side)
+    if (woodsHud.value?.phase === 'pick' || woodsHud.value?.end) woodsInput.pressed = true
+    return
+  }
+  if (skipHud.value.active) {
+    skipPressed = true // a tap sets the meter
+    return
+  }
   if (e.pointerType === 'touch') {
     touch.id = e.pointerId
     touch.x = e.clientX
@@ -935,6 +1362,11 @@ onUnmounted(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerUp)
   window.removeEventListener('blur', onBlur)
+  world?.skipping?.dispose()
+  world?.stars?.dispose()
+  world?.leafboats?.dispose()
+  world?.traceView?.dispose()
+  audio.stopAll()
   world?.view.dispose()
   lowRes?.dispose()
   post?.material.dispose()
@@ -943,6 +1375,15 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.tw__overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  image-rendering: pixelated;
+  touch-action: none;
+  cursor: crosshair;
+}
 .tw {
   position: fixed;
   inset: 0;
@@ -1215,6 +1656,32 @@ button[aria-pressed='true'] {
 }
 .tw__who--button:hover {
   text-decoration: underline dotted;
+}
+.tw__play {
+  position: absolute;
+  left: 50%;
+  bottom: 1.1rem;
+  transform: translateX(-50%);
+  padding: 0.45rem 1rem;
+  border: 1px solid #5a3d1f;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at 40% 30%, #eedfbb 0%, #dcc595 100%);
+  color: #2b1a10;
+  font-style: italic;
+  font-size: 0.92rem;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+.tw__play kbd {
+  color: #5a3d1f;
+  border-color: rgba(90, 61, 31, 0.4);
+  margin-right: 0.3rem;
+}
+.tw__play--off {
+  background: rgba(8, 10, 28, 0.75);
+  color: #a7acd0;
+  border-color: rgba(150, 160, 230, 0.28);
+  cursor: default;
 }
 .tw__notice {
   position: absolute;

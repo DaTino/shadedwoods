@@ -29,6 +29,15 @@ class WsArrive(BaseModel):
     room_id: str = Field(min_length=1, max_length=64)
 
 
+class WsGame(BaseModel):
+    """A game played together in a clearing: open it (play, or watch until the next round), close
+    it, or move your lantern."""
+    type: Literal["game"] = "game"
+    game: Literal["runebreak"]
+    action: Literal["open", "close", "paddle"]
+    angle: float | None = Field(default=None, ge=-10, le=10)
+
+
 class WsSay(BaseModel):
     type: Literal["say"] = "say"
     text: str
@@ -46,9 +55,9 @@ class WsUnblock(BaseModel):
 
 
 ClientMessage = TypeAdapter(
-    Annotated[Union[WsJoin, WsMove, WsDepart, WsArrive, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
+    Annotated[Union[WsJoin, WsMove, WsDepart, WsArrive, WsGame, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
 )
-CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "say", "block", "unblock"}
+CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "game", "say", "block", "unblock"}
 
 
 # ---- Server -> Client ----

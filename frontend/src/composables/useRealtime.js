@@ -56,6 +56,7 @@ let woodsMode = false
 let resumeToken = null // lets a dropped connection pick up where its shade was
 let refusalSeq = 0
 const REFUSAL_CODES = new Set(['too_soon', 'clearing_full', 'not_travelling', 'arrive_blocked'])
+const gameListeners = new Set() // games played together in a clearing (Runebreak): state from the server
 
 function normalizeSnapshot(data) {
   return {
@@ -163,6 +164,9 @@ function handleServerMessage(data) {
       break
     case 'occupancy':
       occupancy.value = data.rooms || {}
+      break
+    case 'game_state':
+      gameListeners.forEach((fn) => fn(data))
       break
     case 'presence_update':
       // Updates for the room we're walking into are folded into the pending snapshot.
@@ -342,6 +346,17 @@ function sendArrive(room_id) {
   return send({ type: 'arrive', room_id })
 }
 
+/** A game played together in the clearing: open it, close it, or move your lantern (angle). */
+function sendGame(game, action, angle) {
+  return send({ type: 'game', game, action, ...(angle != null ? { angle } : {}) })
+}
+
+/** Listen for a game's state; returns a function that stops listening. */
+function onGameState(fn) {
+  gameListeners.add(fn)
+  return () => gameListeners.delete(fn)
+}
+
 /** Say something in the current room. Returns false if not connected. */
 function sendSay(text) {
   if (!send({ type: 'say', text })) return false
@@ -393,6 +408,8 @@ export function useRealtime() {
     refusal,
     myBoat,
     boats,
+    sendGame,
+    onGameState,
     sendDepart,
     sendArrive,
     sendBlock,

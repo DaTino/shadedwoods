@@ -21,6 +21,7 @@ from app.schemas.ws import (
     unblocked,
     welcome,
 )
+from app.ws import games
 from app.ws import state as ws_state
 
 MOVE_COOLDOWN_SECONDS = 2
@@ -256,6 +257,7 @@ async def handle_depart(connection_id: str, ws: WebSocket) -> None:
     if from_room_id is None:
         await _send_whereabouts(ws, conn)
         return
+    games.leave(connection_id)
     await presence_service.leave_room(conn["shade_id"], from_room_id)
     ws_state.set_room(connection_id, None)
     conn["trip"] = {"from": from_room_id, "at": _now()}
@@ -328,6 +330,7 @@ async def handle_move(connection_id: str, to_room_id: str, ws: WebSocket) -> Non
             error("It's a long walk. Rest here a moment first.", code="move_too_fast", retry_after=round(wait, 1))
         )
         return
+    games.leave(connection_id)
     await presence_service.leave_room(conn["shade_id"], from_room_id)
     conn["last_move_at"] = now
     await _enter(conn, to_room_id, ws)
@@ -390,6 +393,7 @@ async def handle_disconnect(connection_id: str, shade_id: str) -> None:
     """Drop the shade's presence and tell the room it left. Woods clients can resume for a little while."""
     conn = ws_state.get(connection_id)
     room_id = conn["room_id"] if conn else None
+    games.leave(connection_id)
     ws_state.unregister(connection_id)
     await presence_service.forget(shade_id, room_id)
     if conn and conn["woods"] and conn["resume_token"]:

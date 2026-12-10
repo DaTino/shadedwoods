@@ -17,12 +17,15 @@
  *   glows(clearingId)       unnamed company to draw there (clearings you're not in)
  *   lights(at)              faint travellers on the paths: [{x, z, alpha}]
  *   boats()                 boats on the shore: [{id, bearing, mine}] (yours, and other visitors')
+ *   live                    true when the company is real (scores go to tonight's best for everyone)
+ *   runebreakNet()          the Stone Circle's game: {open, close, paddle(angle), onState(fn), tick?}
  *   bounced                 ref: {id, text} when the server refused something you said
  */
 import { ref } from 'vue'
 import { shadeColor } from '../utils/colors.js'
 import { makeRng } from './map/rng.js'
 import { createSpirits } from './spirits.js'
+import { createLocalTable } from './games/runebreak-sim.js'
 import { createTravelSync } from './travel.js'
 
 const SAY_SECONDS = 7 // how long words hang above a spirit
@@ -92,6 +95,22 @@ export function createLiveCompany(world, rt) {
   return {
     spirits,
     bounced: rt.bounced,
+    live: true,
+
+    runebreakNet() {
+      let stop = null
+      return {
+        open: () => rt.sendGame('runebreak', 'open'),
+        close() {
+          rt.sendGame('runebreak', 'close')
+          stop?.()
+        },
+        paddle: (angle) => rt.sendGame('runebreak', 'paddle', angle),
+        onState(fn) {
+          stop = rt.onGameState((s) => s.game === 'runebreak' && fn(s))
+        },
+      }
+    },
 
     update(dt, here, player) {
       time += dt
@@ -232,5 +251,7 @@ export function createDemoCompany(world, seed) {
     glows: () => 0,
     lights: (at) => sim.sim.visibleFrom(at),
     boats: () => boats,
+    live: false,
+    runebreakNet: () => createLocalTable('me'),
   }
 }

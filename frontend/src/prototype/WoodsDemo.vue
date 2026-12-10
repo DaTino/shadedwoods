@@ -1,5 +1,5 @@
 <template>
-  <TwilightWoods :seed="seed" :landing="landing" :make-company="makeCompany" :my-name="myName" demo @regrow="regrow" />
+  <TwilightWoods :seed="seed" :landing="landing" :make-company="makeCompany" :my-name="myName" :play="play" :practice="!!play" demo @regrow="regrow" />
 </template>
 
 <script setup>
@@ -8,7 +8,9 @@ import { ref } from 'vue'
 import TwilightWoods from '../woods/TwilightWoods.vue'
 import { createDemoCompany } from '../woods/company.js'
 
-const seed = ref(new URLSearchParams(window.location.search).get('seed') || new Date().toISOString().slice(0, 10))
+const query = new URLSearchParams(window.location.search)
+const seed = ref(query.get('seed') || new Date().toISOString().slice(0, 10))
+const play = query.get('play') // from the arcade: carry you to that game's spot
 const adjectives = ['Pale', 'Ash', 'Dim', 'Quiet', 'Faint', 'Misty', 'Gloam', 'Still', 'Wan', 'Hushed']
 const nouns = ['Moth', 'Wren', 'Owl', 'Hare', 'Heron', 'Lantern', 'Ember', 'Reed', 'Wisp', 'Candle']
 const pick = (list) => list[Math.floor(Math.random() * list.length)]

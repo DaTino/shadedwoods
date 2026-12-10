@@ -17,6 +17,7 @@ from app.db.init_db import init_db
 from app.db.session import async_engine
 from app.redis_client.client import close_redis
 from app.services import presence_service
+from app.ws import games
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +29,7 @@ async def lifespan(app: FastAPI):
         logger.warning("SECRET_KEY is the built-in default; set a real one outside local dev.")
     await init_db()
     await presence_service.reset_all()
+    games.reset()
     yield
     await async_engine.dispose()
     await close_redis()

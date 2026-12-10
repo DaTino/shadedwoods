@@ -94,13 +94,15 @@ VITE_BACKEND_WS_ORIGIN=ws://localhost:8000
 2. Start backend (via Docker or `uvicorn app.main:app --reload --port 8000`).
 3. Start frontend (via Docker or `npm run dev`).
 4. Open http://localhost:5173 → Login. Use any email and password (first time creates an account).
-5. You arrive as a shade with a one-visit name, in a small wooden boat pulled up somewhere on the island's shore. Other visitors' boats lie along the beaches while they're here, and leave when they do. The woods are 2.5D and you roam them freely: W/S walk, A/D turn, Q/E sidestep, Shift run, drag (or R/F) to look up at the sky, Tab for the map. Walking into a clearing's glade joins it (its chat opens; press Enter to talk); walking out leaves it. Click a shade's name to block or report it. Open another tab and log in with another account to see presence and chat (each tab is its own session; refreshing keeps you logged in).
+5. You arrive as a shade with a one-visit name, in a small wooden boat pulled up somewhere on the island's shore. Other visitors' boats lie along the beaches while they're here, and leave when they do. The woods are 2.5D and you roam them freely: W/S walk, A/D turn, Q/E sidestep, Shift run, drag (or R/F) to look up at the sky, Tab for the map. Walking into a clearing's glade joins it (its chat opens; press Enter to talk); walking out leaves it. Click a shade's name to block or report it. Sixteen small games wait in the woods' places (in the clearings, at the minor places, on the beaches and bridges, on the knoll, by your boat): press Space when the prompt appears, and J opens your journal. Some only open after dark. Open another tab and log in with another account to see presence and chat (each tab is its own session; refreshing keeps you logged in).
 
 Other views, kept for the record or for trying things without a server:
 
 - `/classic`: the first clearing view (painted rooms, hop between neighbours). Signed in.
 - `/prototype/woods`: the woods offline, with simulated spirits and any seed (`?seed=…`). No login.
 - `/prototype/paths`: the 2D lantern map of the same woods. No login.
+- `/prototype/arcade`: every game in the woods in one place, to playtest. Inset-screen games open right there; games played out in the woods open the offline woods at their spot (by night, if they need the dark). Practice scores are kept apart from your real journal. No login.
+- `/prototype/sounds`: every sound the games make, to listen to and tune. No login.
 
 ## Room art
 
@@ -113,3 +115,4 @@ The painted rooms are kept: the login page uses them, and so does the classic vi
 - `shaded_woods_c4.md` — C4 context and containers
 - `mvp_plan.md` — MVP implementation plan
 - `shaded_woods_paths_design.md` — The woods between the clearings: the 2.5D woods (the main view), the travel protocol, the sky, and the prototypes
+- `shaded_woods_minigames.md` — The sixteen small games in the woods: their designs, and how each was built

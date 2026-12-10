@@ -200,6 +200,27 @@ void main() {
 }
 `
 
+// lines drawn tonight between stars (Join the Stars), faint, brighter the more often traced
+const LINE_VERT = /* glsl */ `
+attribute float aBright;
+uniform mat3 uToWorld;
+uniform float uVisibility;
+varying float vBright;
+void main() {
+  vec3 dir = uToWorld * position;
+  vBright = aBright * uVisibility * smoothstep(-0.01, 0.14, dir.y);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(dir * ${DOME_R - 25}.0, 1.0);
+}
+`
+
+const LINE_FRAG = /* glsl */ `
+varying float vBright;
+void main() {
+  if (vBright < 0.02) discard;
+  gl_FragColor = vec4(vec3(1.0, 0.88, 0.66) * vBright, 1.0);
+}
+`
+
 const STAR_FRAG = /* glsl */ `
 varying vec3 vColor;
 varying float vBright;
@@ -298,6 +319,15 @@ export function createSkyView({ treelineCanvas }) {
   stars.renderOrder = behind(starMat, -4)
   group.add(stars)
 
+  // tonight's lines between stars, shared by everyone (see setLines)
+  const lineGeo = keep(new THREE.BufferGeometry())
+  const lineMat = keep(new THREE.ShaderMaterial({ uniforms: starU, vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, blending: THREE.AdditiveBlending }))
+  const lines = new THREE.LineSegments(lineGeo, lineMat)
+  lines.frustumCulled = false
+  lines.renderOrder = behind(lineMat, -3)
+  lines.visible = false
+  group.add(lines)
+
   // planets: world directions, updated with the sky
   const planetGeo = keep(new THREE.BufferGeometry())
   planetGeo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(12).fill(0), 3))
@@ -362,6 +392,22 @@ export function createSkyView({ treelineCanvas }) {
 
   return {
     group,
+    /** Lines drawn in tonight's sky: [{a, b, count}] (catalogue rows). The more often, the brighter. */
+    setLines(list) {
+      const pos = []
+      const bright = []
+      for (const { a, b, count } of list) {
+        const sa = starData.stars[a]
+        const sb = starData.stars[b]
+        if (!sa || !sb) continue
+        pos.push(...raDecToVector(sa[0], sa[1]), ...raDecToVector(sb[0], sb[1]))
+        const k = Math.min(0.55, 0.14 + 0.1 * Math.log2(1 + count))
+        bright.push(k, k)
+      }
+      lineGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+      lineGeo.setAttribute('aBright', new THREE.Float32BufferAttribute(bright, 1))
+      lines.visible = pos.length > 0
+    },
     /** sky: from skyAt(); light: from lightingFor(); fog: the air colour actually in use. */
     update(sky, light, cam, time, fog) {
       group.position.copy(cam)

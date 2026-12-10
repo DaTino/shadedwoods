@@ -128,4 +128,74 @@ export async function submitReport({ shade_id, room_id, reason }) {
   return res.json()
 }
 
-export default { getToken, setToken, clearToken, onUnauthorized, checkSession, login, logout, getMe, submitReport, request }
+/** Tonight's best at a place in the woods (anonymous: just a number, or null). */
+export async function getBest(game, place) {
+  const res = await request(`/games/best?${new URLSearchParams({ game, place })}`)
+  if (!res.ok) return null
+  return (await res.json()).best
+}
+
+/** Tell the woods your score at a place; returns tonight's best there (or null if refused). */
+export async function submitScore(game, place, score) {
+  const res = await request('/games/score', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game, place, score: Math.round(score) }),
+  })
+  if (!res.ok) return null
+  return (await res.json()).best
+}
+
+/** Tonight's tally for a game at a place (e.g. gold leaves caught under the elder), or null. */
+export async function getTally(game, place) {
+  const res = await request(`/games/tally?${new URLSearchParams({ game, place })}`)
+  if (!res.ok) return null
+  return (await res.json()).count
+}
+
+/** Add to tonight's tally at a place; returns the new tally (or null if refused). */
+export async function addTally(game, place, amount) {
+  const res = await request('/games/tally', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game, place, amount: Math.round(amount) }),
+  })
+  if (!res.ok) return null
+  return (await res.json()).count
+}
+
+/** Tonight's anonymous traces at a place (ghost leaves, lines in the sky, cairns, lanterns). */
+export async function getTraces(game, place) {
+  const res = await request(`/games/traces?${new URLSearchParams({ game, place })}`)
+  if (!res.ok) return []
+  return (await res.json()).traces
+}
+
+/** Leave a trace for tonight (anonymous). Returns true if the woods kept it. */
+export async function leaveTrace(game, place, data) {
+  const res = await request('/games/traces', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ game, place, data }),
+  })
+  return res.ok
+}
+
+export default {
+  getToken,
+  setToken,
+  clearToken,
+  onUnauthorized,
+  checkSession,
+  login,
+  logout,
+  getMe,
+  submitReport,
+  getBest,
+  submitScore,
+  getTally,
+  addTally,
+  getTraces,
+  leaveTrace,
+  request,
+}
