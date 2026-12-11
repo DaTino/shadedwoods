@@ -2,15 +2,14 @@
 import pytest
 from starlette.websockets import WebSocketDisconnect
 
-from app.services import world_service
+from app.services import woods_service, world_service
 from app.ws.gateway import WS_CLOSE_UNAUTHORIZED
 from tests.helpers import join, presence_ids, recv, say
 
 
 def set_capacity(monkeypatch, room_id: str, capacity: int) -> None:
-    room = dict(world_service.ROOM_BY_ID[room_id])
-    room["capacity"] = capacity
-    monkeypatch.setitem(world_service.ROOM_BY_ID, room_id, room)
+    room = next(r for r in world_service.todays_rooms() if r["id"] == room_id)
+    monkeypatch.setitem(room, "capacity", capacity)
 
 
 # ---- auth ----
@@ -157,7 +156,8 @@ def test_ws_move_takes_as_long_as_walking(connect):
         ws.send_json({"type": "move", "to_room_id": "clearing_2"})
         err = recv(ws, "error")
         assert err["code"] == "move_too_fast"
-        assert 3 < err["retry_after"] <= 5
+        floor = woods_service.min_travel_seconds("clearing_1", "clearing_2")
+        assert floor - 1 < err["retry_after"] <= floor + 0.5
 
 
 # ---- chat ----

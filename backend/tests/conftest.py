@@ -60,6 +60,16 @@ def test_database():
     asyncio.run(_ensure_test_database())
 
 
+@pytest.fixture(autouse=True)
+def classic_nine():
+    """Grow the same nine clearings every day in tests (the pool's pick is tested on its own)."""
+    from app.services import world_service
+
+    world_service.pin_clearings(world_service.CLASSIC_NINE)
+    yield
+    world_service.pin_clearings(None)
+
+
 @pytest.fixture
 def redis_sync():
     """Sync Redis client on the test DB, flushed before each test."""

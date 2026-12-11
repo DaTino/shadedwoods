@@ -193,3 +193,23 @@ export function deviceCount(name, add = 0, storage = globalThis.localStorage) {
 /** A note on the woods' pentatonic scale, from a base pitch: step 0, 1, 2, … */
 export const PENTATONIC = [1, 9 / 8, 5 / 4, 3 / 2, 5 / 3]
 export const note = (step, base = 261.6) => base * PENTATONIC[((step % 5) + 5) % 5] * 2 ** Math.floor(step / 5)
+
+/**
+ * 'night', 'dusk' or 'day': from the woods' own sky (dayLight, 0 midnight … 1 noon) when a game is
+ * played there, or from the clock (in the arcade).
+ */
+export function timeOfDay(now = () => Date.now(), dayLight) {
+  if (typeof dayLight === 'number') return dayLight < 0.15 ? 'night' : dayLight < 0.5 ? 'dusk' : 'day'
+  const h = new Date(now()).getHours()
+  return h >= 20 || h < 5 ? 'night' : (h >= 17 && h < 20) || (h >= 5 && h < 7) ? 'dusk' : 'day'
+}
+
+/** A shade (you, in most games): a pale figure standing at (x, y) (its feet), w pixels wide. */
+export function shadeFigure(g, x, y, { color = '#d8d0c4', head = '#ece6da', alpha = 1 } = {}) {
+  g.globalAlpha = alpha
+  px(g, x - 1, y - 9, color, 3, 7)
+  px(g, x - 1, y - 10, head, 2, 1)
+  px(g, x - 1, y - 2, '#6a6258', 1, 2)
+  px(g, x + 1, y - 2, '#6a6258', 1, 2)
+  g.globalAlpha = 1
+}

@@ -45,7 +45,8 @@ export function generateDecor(woods) {
     }
   }
 
-  const specks = Array.from({ length: 2200 }, () => ({
+  const span = woods.size + pad * 2
+  const specks = Array.from({ length: Math.round((2200 * span * span) / 390 ** 2) }, () => ({
     x: rng.range(-pad, woods.size + pad),
     z: rng.range(-pad, woods.size + pad),
     r: rng.range(1.5, 7),

@@ -145,7 +145,7 @@
 
     <!-- the woods' small games -->
     <button
-      v-if="gamePrompt && !cabinet && !skipHud.active && !woodsGame && !mapOpen"
+      v-if="gamePrompt && !cabinet && !skipHud.active && !woodsGame && !woodsIntro && !mapOpen"
       type="button"
       class="tw__play"
       :class="{ 'tw__play--off': !gamePrompt.available }"
@@ -156,14 +156,15 @@
       <template v-else>{{ gamePrompt.note }}</template>
     </button>
     <SkippingHud v-if="skipHud.active" :hud="skipHud.state" :note="SKIPPING.fieldNote" />
+    <GameIntro v-if="woodsIntro" woods :title="woodsIntro.title" :help="woodsIntro.help" @start="beginWoods" />
     <WoodsGameHud
       v-if="woodsGame && woodsHud"
-      :title="woodsGame === 'stars' ? STARS.title : LEAF_BOATS.title"
+      :title="WOODS_META[woodsGame].title"
       :lines="woodsLines"
       :meter="woodsMeter"
       :end="woodsHud.end"
-      :help="woodsGame === 'stars' ? STARS.help : LEAF_BOATS.help"
-      :note="woodsGame === 'stars' ? STARS.fieldNote : LEAF_BOATS.fieldNote"
+      :help="WOODS_META[woodsGame].help"
+      :note="WOODS_META[woodsGame].fieldNote"
     />
     <Cabinet
       v-if="cabinet"
@@ -187,6 +188,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } fr
 import { useNow } from '../composables/useNow'
 import { generateDecor } from './map/decor.js'
 import { generateWoods } from './map/generator.js'
+import { makeRng } from './map/rng.js'
 import { buildNetwork } from './map/network.js'
 import { LANDMARK_LABELS } from './map/rooms.js'
 import { themeOf } from './clearings.js'
@@ -207,9 +209,13 @@ import Cabinet from './games/Cabinet.vue'
 import Journal from './games/Journal.vue'
 import SkippingHud from './games/SkippingHud.vue'
 import WoodsGameHud from './games/WoodsGameHud.vue'
+import GameIntro from './games/GameIntro.vue'
 import { createBests } from './games/bests.js'
-import { journalFor, practiceStorage, recordRound } from './games/journal.js'
+import { journalFor, markFound, practiceStorage, recordRound } from './games/journal.js'
 import { createLeafBoats, LEAF_BOATS } from './games/leafboats.js'
+import { BE_THE_SCARECROW, createScarecrow } from './games/scarecrow.js'
+import { createSteppingStones, STEPPING_STONES } from './games/steppingstones.js'
+import { createStillness, STILLNESS } from './games/stillness.js'
 import { cairnSpots, findGameAt } from './games/places.js'
 import { createSkipping, SKIPPING } from './games/skipping.js'
 import { gameById, JOURNAL_GAMES } from './games/registry.js'
@@ -240,6 +246,15 @@ const props = defineProps({
   play: { type: String, default: null },
   /** Keep scores and keepsakes in the arcade's practice journal, not your real one. */
   practice: { type: Boolean, default: false },
+  /**
+   * Whose map to remember for the day (an account's key, or 'demo'): what you've explored is kept
+   * on this device for that account only. null keeps nothing.
+   */
+  remember: { type: String, default: null },
+  /** Grow these nine clearings instead of the day's pick (the demo's ?visit=). [{id, name}] in grid order. */
+  clearings: { type: Array, default: null },
+  /** The demo's ?visit=: start in this clearing, at midnight (its northern lights on, if it has them). */
+  visit: { type: String, default: null },
 })
 const emit = defineEmits(['select-shade', 'regrow'])
 
@@ -270,8 +285,14 @@ const cabinet = shallowRef(null) // {key, game, place, extra}
 const journalOpen = ref(false)
 const gamePrompt = ref(null) // {id, label, available, note, ...}
 const skipHud = shallowRef({ active: false, state: {} })
-const woodsGame = ref(null) // 'stars' | 'leafboats', while one plays out in the woods
+const woodsGame = ref(null) // 'stars' | 'leafboats' | one of WOODS_PLAY, while one plays out in the woods
+/** The games played out in the woods with their own camera and hud: on a bench, in a scarecrow, on the stones. */
+const WOODS_PLAY = { stillness: STILLNESS, scarecrow: BE_THE_SCARECROW, steppingstones: STEPPING_STONES }
+const WOODS_META = { stars: STARS, leafboats: LEAF_BOATS, ...WOODS_PLAY }
+/** The arcade, carrying you to a woods game at a minor place: make sure today's woods have one. */
+const SITE_FOR_PLAY = { stillness: 'bench', scarecrow: 'scarecrow' }
 const woodsHud = shallowRef(null)
+const woodsIntro = ref(null) // a woods game's title screen, before it starts: {game, title, help}
 const overlayEl = ref(null)
 const overlay = ref({ w: 4, h: 4, scale: 1 })
 const traces = computed(() => createTraces({ live: !props.demo, seed: props.seed }))
@@ -285,6 +306,7 @@ let carried = false
 const woodsLines = computed(() => {
   const h = woodsHud.value
   if (!h) return []
+  if (WOODS_PLAY[woodsGame.value]) return h.lines
   if (woodsGame.value === 'stars') {
     const tally = `${h.joined} joined · ${h.score}`
     if (h.phase === 'figure') return [h.figure || 'Join the figure', tally, ...(h.shower ? [h.shower] : [])]
@@ -296,6 +318,7 @@ const woodsLines = computed(() => {
 const woodsMeter = computed(() => {
   const h = woodsHud.value
   if (!h) return null
+  if (WOODS_PLAY[woodsGame.value]) return h.meter
   if (woodsGame.value === 'stars') return h.phase === 'figure' ? h.time / h.timeMax : null
   return h.phase === 'float' ? 1 - h.toGo / Math.max(1, h.total) : null
 })
@@ -336,6 +359,9 @@ const GATHER_WORDS = {
   lanternHang: 'under the lantern',
   lanternGround: 'by the lantern',
   lanternPost: 'by the lantern',
+  campfire: 'by the fire',
+  stumpfire: 'by the smouldering stump',
+  foxfire: 'by the glowing logs',
 }
 const gatherWord = computed(() => GATHER_WORDS[themeOf(here.value?.id).focal] || 'here')
 const quietLine = computed(() => {
@@ -392,17 +418,24 @@ function build() {
   world?.skipping?.dispose()
   world?.stars?.dispose()
   world?.leafboats?.dispose()
+  Object.values(world?.play ?? {}).forEach((g) => g.dispose())
   world?.traceView?.dispose()
   woodsGame.value = null
+  woodsIntro.value = null
   woodsHud.value = null
   world?.view.dispose()
   saveMemory()
-  const woods = generateWoods(props.seed)
+  const woods = generateWoods(props.seed, props.clearings ? { rooms: props.clearings } : {})
+  if (props.demo && props.play === 'steppingstones' && !woods.bridges.some((b) => b.kind === 'stones')) {
+    // the arcade, carrying you to the stepping stones on a day the stream has none: lay some
+    const b = woods.bridges[woods.bridges.length - 1]
+    if (b) b.kind = 'stones'
+  }
   const hill = chooseHill(woods)
   const shore = createShore(woods, { hill }) // the woods are an island
   woods.stream = runStreamToLake(woods.stream, shore)
   const decor = generateDecor(woods)
-  const sites = placeSites(woods, { hill, shore })
+  const sites = placeSites(woods, { hill, shore, want: props.demo ? SITE_FOR_PLAY[props.play] : null })
   const layout = layoutWoods(woods, decor, { hill, sites, shore })
   const terrain = createTerrain(woods, { padding: ISLAND_PADDING, ponds: layout.ponds, hill, shore })
   const net = buildNetwork(woods)
@@ -448,9 +481,21 @@ function build() {
   skipHud.value = { active: false, state: world.skipping.hud }
   world.stars = createStars({ catalogue: starData.stars, sound: audio, traces: traces.value, day: day.value, storage: journalStorage, finish: (r) => finishWoods('stars', 'knoll', r) })
   world.leafboats = createLeafBoats({ scene: view.scene, terrain, woods, sound: audio, traces: traces.value, day: day.value, finish: (r) => finishWoods('leafboats', woodsSpot?.place, r) })
+  const finishAt = (id) => (r) => finishWoods(id, woodsSpot?.place, r)
+  world.play = {
+    stillness: createStillness({ terrain, woods, sound: audio, finish: finishAt('stillness') }),
+    scarecrow: createScarecrow({ terrain, sound: audio, finish: finishAt('scarecrow') }),
+    steppingstones: createSteppingStones({ terrain, woods, crossings: view.crossings, sound: audio, finish: finishAt('steppingstones') }),
+  }
   world.cairns = cairnSpots({ shore, stream: woods.stream, summit: layout.summit })
   world.traceView = createTraceView({ scene: view.scene, traces: traces.value, terrain, shore, stream: woods.stream, cairns: world.cairns })
   tracesAt = -Infinity
+  // the northern lights show over Northlight Heath on some nights: the day's seed decides which
+  world.auroraTonight = makeRng(`${props.seed}/aurora`).next() < 0.45 || Boolean(props.visit)
+  if (props.visit && props.demo && !carried) {
+    carried = true
+    nextTick(() => setMoment('midnight'))
+  }
   if (props.play && props.demo && !carried) {
     carried = true
     nextTick(() => carryTo(props.play))
@@ -467,12 +512,15 @@ watch(
   },
 )
 
-// What you've explored today stays on this device (never the server), for today's woods only.
-const MEMORY_KEY = 'shadedwoods.map'
+// What you've explored today stays on this device (never the server), for today's woods only, and
+// for each account apart. Trips from the arcade (?play) and visits (?visit) are carried straight to
+// a place, so they neither remember nor add to it.
+const memoryKey = () => (props.remember && !props.play && !props.visit ? `shadedwoods.map.${props.remember}` : null)
 let memorySavedAt = 0
 
 function saveMemory() {
-  if (!world || !mapView) return
+  const key = memoryKey()
+  if (!world || !mapView || !key) return
   try {
     const memory = {
       seed: world.woods.seed,
@@ -481,7 +529,7 @@ function saveMemory() {
       found: [...world.found],
       sitesFound: [...world.sitesFound],
     }
-    localStorage.setItem(MEMORY_KEY, JSON.stringify(memory))
+    localStorage.setItem(key, JSON.stringify(memory))
   } catch {
     // storage full or unavailable: the map just won't outlast the page
   }
@@ -489,7 +537,10 @@ function saveMemory() {
 
 function recallMemory() {
   try {
-    const memory = JSON.parse(localStorage.getItem(MEMORY_KEY) || 'null')
+    localStorage.removeItem('shadedwoods.map') // (the old memory, shared by every account: let it go)
+    const key = memoryKey()
+    if (!key) return
+    const memory = JSON.parse(localStorage.getItem(key) || 'null')
     if (!memory || memory.seed !== world.woods.seed) return // another day's woods: start afresh
     mapView.restore(memory)
     memory.discovered?.forEach((id) => world.discovered.add(id))
@@ -723,8 +774,10 @@ function updateDynamic() {
   const dyn = view.dynamic
   dyn.reset()
   const frame = Math.floor(time * 7) % 2
+  const FLICKERING = { whitefire: 1.2, bluefire: 1.2, campfire: 1.2, stumpfire: 2.3, foxfire: 2.4 } // focal -> width
   for (const h of layout.hearths) {
-    if (h.focal === 'whitefire' || h.focal === 'bluefire') dyn.add(`${h.focal}_${frame}`, h.x, H(h.x, h.z), h.z, 1.2)
+    const w = FLICKERING[h.focal]
+    if (w) dyn.add(`${h.focal}_${frame}`, h.x, H(h.x, h.z), h.z, w)
     if (h.focal === 'wisps') {
       for (let i = 0; i < 5; i += 1) {
         const a = time * 0.3 + (i / 5) * Math.PI * 2
@@ -769,6 +822,9 @@ function updateDynamic() {
   if (woodsGame.value === 'leafboats') {
     world.leafboats.update(frameDt, { left: woodsInput.taps.has('left'), right: woodsInput.taps.has('right'), pressed: woodsInput.pressed }, dyn)
   }
+  const playing = world.play?.[woodsGame.value]
+  if (playing) playing.update(frameDt, { taps: woodsInput.taps, pressed: woodsInput.pressed, held: woodsHeld() }, dyn)
+  for (const g of Object.values(world.play ?? {})) g.ambient?.(frameDt, dyn, { x: cam.x, z: cam.z })
   world.traceView.update(dyn, { x: cam.x, z: cam.z }, time, light.day) // cairns left standing, lanterns on the lake
   dyn.commit()
 }
@@ -910,7 +966,7 @@ function frame(t) {
     strafe: (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0),
     run: k('ShiftLeft') || k('ShiftRight'),
   }
-  const playing = cabinet.value || skipHud.value.active || journalOpen.value || woodsGame.value
+  const playing = cabinet.value || skipHud.value.active || journalOpen.value || woodsGame.value || woodsIntro.value
   if (skipHud.value.active && (input.forward || input.turn || input.strafe)) stopSkipping() // walking away stops it
   const st = ctrl.update(dt, mapOpen.value || playing ? {} : input)
   if (woodsGame.value === 'stars') {
@@ -945,10 +1001,17 @@ function frame(t) {
     camera.position.set(...leafView.from)
     camera.lookAt(...leafView.at)
   }
+  const playView = world.play?.[woodsGame.value]?.view
+  if (playView) {
+    // on the bench, inside the scarecrow, on the stones
+    camera.position.set(...playView.from)
+    camera.lookAt(...playView.at)
+  }
 
   advanceSky(dt)
   const fog = applyAtmosphere()
   world.view.sky.update(sky, light, camera.position, time, fog)
+  world.view.sky.setAurora(auroraNow(st))
 
   company.value.update(dt, here.value, { x: st.x, z: st.z })
   frameDt = dt
@@ -1009,35 +1072,59 @@ function findGame() {
     myBoat: boatsOnShore().find((b) => b.mine) ?? null,
     skipping: world.skipping,
     leafboats: world.leafboats,
+    stepping: world.play.steppingstones,
   })
 }
 
-function openGame() {
-  const game = gamePrompt.value
-  if (!game?.available || cabinet.value || skipHud.value.active || woodsGame.value) return
-  audio.wake()
+/** Off a woods game's title screen and into it. */
+function beginWoods() {
+  const intro = woodsIntro.value
+  if (!intro) return
+  woodsIntro.value = null
   keys.clear()
+  const game = intro.game
   if (game.id === 'skipping') {
     skipPlace = game.spot.place
     world.skipping.start(game.spot)
     skipHud.value = { active: true, state: world.skipping.hud }
     return
   }
-  if (game.id === 'stars' || game.id === 'leafboats') {
-    woodsSpot = game
-    startWoods(game.id)
+  woodsSpot = game
+  startWoods(game.id)
+}
+
+/** Directions held down, for the woods games that turn (the scarecrow) or watch for it (the bench). */
+function woodsHeld() {
+  const k = (c) => keys.has(c)
+  return { left: k('KeyA') || k('ArrowLeft'), right: k('KeyD') || k('ArrowRight'), up: k('KeyW') || k('ArrowUp'), down: k('KeyS') || k('ArrowDown') }
+}
+
+function openGame() {
+  const game = gamePrompt.value
+  if (!game?.available || cabinet.value || skipHud.value.active || woodsGame.value || woodsIntro.value) return
+  audio.wake()
+  keys.clear()
+  markFound(game.id, journalStorage) // found: it has a page in your journal now
+  if (game.id === 'skipping' || game.id === 'stars' || game.id === 'leafboats' || WOODS_PLAY[game.id]) {
+    // the games played out in the woods: their title screen first, over the woods
+    const meta = gameById(game.id)?.game ?? WOODS_META[game.id]
+    woodsIntro.value = { game, title: meta.title, help: meta.help ?? '' }
     return
   }
   const entry = gameById(game.id)
   if (!entry) return
-  const extra =
-    game.id === 'runebreak'
+  const extra = {
+    dayLight: light.day, // the games that change after dark keep the woods' hours
+    ...(game.id === 'runebreak'
       ? { net: company.value.runebreakNet() }
       : game.id === 'darkness'
         ? { shades: 1 + company.value.occupancy(here.value?.id) }
         : game.id === 'rowing'
           ? { landing: props.landing }
-          : {}
+          : game.id === 'northlight'
+            ? { aurora: world.auroraTonight }
+            : {}),
+  }
   cabinetKey += 1
   cabinet.value = { key: cabinetKey, game: entry.game, place: game.place, extra }
 }
@@ -1062,9 +1149,12 @@ function startWoods(id) {
       date: new Date(skyClock),
     })
     woodsHud.value = world.stars.hud
-  } else {
+  } else if (id === 'leafboats') {
     world.leafboats.start(woodsSpot.spot)
     woodsHud.value = world.leafboats.hud
+  } else {
+    world.play[id].start({ ...woodsSpot, ...(woodsSpot.spot || {}), yaw: world.ctrl.state.yaw })
+    woodsHud.value = world.play[id].hud
   }
   woodsGame.value = id
 }
@@ -1073,7 +1163,8 @@ function replayWoods() {
   const id = woodsGame.value
   if (!id) return
   if (id === 'stars') world.stars.stop()
-  else world.leafboats.stop()
+  else if (id === 'leafboats') world.leafboats.stop()
+  else world.play[id]?.stop()
   if (id === 'stars') tracesAt = -Infinity // your lines join tonight's sky
   startWoods(id)
 }
@@ -1085,6 +1176,7 @@ function stopWoodsGame() {
     tracesAt = -Infinity
   }
   if (woodsGame.value === 'leafboats') world.leafboats.stop()
+  world.play?.[woodsGame.value]?.stop()
   woodsGame.value = null
   woodsHud.value = null
   keys.clear()
@@ -1148,6 +1240,20 @@ function lookForTraces() {
   t.tally('fireflyjar', 'clearing_1').then((n) => (warmth = Math.max(0, Math.min(1, (n ?? 0) / 300))))
 }
 
+/** How bright the northern lights are from where you stand: only on an aurora night, after dark, near
+ * a clearing that has them (Northlight Heath). */
+function auroraNow(st) {
+  if (!world.auroraTonight) return 0
+  const dark = 1 - smoothstep(0.08, 0.35, light.day)
+  if (dark <= 0) return 0
+  let near = 0
+  for (const c of world.woods.clearings) {
+    if (!themeOf(c.id).aurora) continue
+    near = Math.max(near, 1 - smoothstep(c.r, c.r + 35, Math.hypot(st.x - c.x, st.z - c.z)))
+  }
+  return dark * near
+}
+
 /** The arcade sent you: go to the game's spot (and to night, if it needs the dark). */
 function carryTo(id) {
   const { ctrl, layout, woods } = world
@@ -1169,6 +1275,20 @@ function carryTo(id) {
       break
     }
     bannerFor('A sandy beach', 'carried here from the arcade', 4000)
+  } else if (SITE_FOR_PLAY[id]) {
+    const site = layout.sites.find((s) => s.kind === SITE_FOR_PLAY[id])
+    if (site) {
+      put(site.x - 2, site.z - 2, Math.atan2(2, 2))
+      setMoment('dusk')
+      bannerFor(site.name, 'carried here from the arcade, at dusk', 4000)
+    }
+  } else if (id === 'steppingstones') {
+    const b = woods.bridges.find((br) => br.kind === 'stones')
+    if (b) {
+      const back = b.span / 2 + 1.6
+      put(b.x - Math.cos(b.angle) * back, b.z - Math.sin(b.angle) * back, b.angle)
+      bannerFor('The stepping stones', 'carried here from the arcade', 4000)
+    }
   }
 }
 
@@ -1205,6 +1325,15 @@ function onKeyDown(e) {
   if (document.activeElement === inputEl.value) return
   if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return
   if (cabinet.value || journalOpen.value) return // they have their own keys
+  if (woodsIntro.value) {
+    // a woods game's title screen: Space or Enter begins, Esc turns away
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault()
+      if (!e.repeat) beginWoods()
+    } else if (e.code === 'Escape') woodsIntro.value = null
+    else if (e.code.startsWith('Arrow')) e.preventDefault()
+    return
+  }
   if (woodsGame.value) {
     if (e.code === 'Escape') {
       stopWoodsGame()
@@ -1212,6 +1341,7 @@ function onKeyDown(e) {
     }
     const dir = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down' }[e.code]
     if (dir || e.code === 'Space') e.preventDefault()
+    if (dir) keys.add(e.code) // (held, for turning; you can't walk while playing)
     if (e.repeat) return
     if (dir) woodsInput.taps.add(dir)
     if (e.code === 'Space') {
@@ -1264,6 +1394,11 @@ function onKeyUp(e) {
 }
 
 function onPointerDown(e) {
+  if (WOODS_PLAY[woodsGame.value]) {
+    woodsInput.taps.add('button') // a tap: notice it, or hop
+    woodsInput.pressed = true
+    return
+  }
   if (woodsGame.value === 'leafboats') {
     // tap the left or right of the screen to puff (and, while choosing, to choose and drop)
     const side = e.clientX < window.innerWidth / 2 ? 'left' : 'right'
@@ -1365,6 +1500,7 @@ onUnmounted(() => {
   world?.skipping?.dispose()
   world?.stars?.dispose()
   world?.leafboats?.dispose()
+  Object.values(world?.play ?? {}).forEach((g) => g.dispose())
   world?.traceView?.dispose()
   audio.stopAll()
   world?.view.dispose()

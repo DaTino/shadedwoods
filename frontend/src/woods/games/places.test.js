@@ -23,12 +23,13 @@ test('the lantern only lets you play once it is dark', () => {
   )
 })
 
-test('the woodpile opens at dusk; the nameless stones any time; a bench has no game', () => {
+test('the woodpile opens at dusk; the nameless stones any time; the bench at dusk', () => {
   assert.equal(findGameAt({ ...base, ...at(50, 51), day: DUSK }).id, 'woodpile')
   assert.equal(findGameAt({ ...base, ...at(50, 51), day: DUSK }).available, true)
   assert.equal(findGameAt({ ...base, ...at(50, 51), day: NOON }).available, false)
   assert.equal(findGameAt({ ...base, ...at(90, 11), day: NOON }).id, 'statues')
-  assert.equal(findGameAt({ ...base, ...at(130, 10), day: NOON }), null)
+  assert.equal(findGameAt({ ...base, ...at(130, 10), day: NOON }).available, false)
+  assert.deepEqual((({ id, available, site }) => [id, available, site.id])(findGameAt({ ...base, ...at(130, 10), day: DUSK - 0.1 })), ['stillness', true, 'site_4'])
 })
 
 test('clearing games need you to be in the clearing, and some need the dark', () => {
@@ -38,7 +39,13 @@ test('clearing games need you to be in the clearing, and some need the dark', ()
   const deep = { id: 'clearing_5' }
   assert.equal(findGameAt({ ...base, ...at(0, 0), here: deep, chatOpen: true, day: NOON }).available, false)
   assert.equal(findGameAt({ ...base, ...at(0, 0), here: deep, chatOpen: true, day: MIDNIGHT }).available, true)
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: { id: 'clearing_8' }, chatOpen: true, day: NOON }), null)
+  assert.equal(findGameAt({ ...base, ...at(0, 0), here: { id: 'clearing_9' }, chatOpen: true, day: NOON }), null)
+  assert.equal(findGameAt({ ...base, ...at(0, 0), here: { id: 'clearing_8' }, chatOpen: true, day: NOON }).available, false) // the lamps, at dusk
+  // the Old Burn's vine and the Drowned Wood's fishing, at any hour
+  for (const [id, game] of [['clearing_20', 'embervine'], ['clearing_11', 'fishing']]) {
+    const found = findGameAt({ ...base, ...at(0, 0), here: { id }, chatOpen: true, day: NOON })
+    assert.deepEqual([found.id, found.available, found.place], [game, true, id])
+  }
 })
 
 test('the knoll: stars by night; a cairn spot beside it any time', () => {

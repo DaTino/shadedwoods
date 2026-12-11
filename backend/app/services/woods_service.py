@@ -25,10 +25,10 @@ from datetime import datetime, timedelta, timezone
 from app.core.config import settings
 from app.redis_client.client import get_redis
 from app.services.presence_service import get_occupancy
-from app.services.world_service import ROOMS
+from app.services import world_service
 
-GRID = 3
-CELL = 110.0  # world units per grid cell
+GRID = world_service.GRID
+CELL = 150.0  # world units per grid cell (mirrors cell in frontend/src/woods/map/generator.js)
 CLEARING_JITTER = 14.0  # each clearing's centre moves up to this far along each axis
 CLEARING_MAX_RADIUS = 14.0
 DEPART_MARGIN = 1.5  # you leave a glade this far past its edge
@@ -44,7 +44,9 @@ SHORE_OUTER = 46.0
 WOODS_DAY_OFFSET = timedelta(hours=-6)
 RESUME_TTL_SECONDS = 120
 
-_CELLS = {room["id"]: (i % GRID, i // GRID) for i, room in enumerate(ROOMS)}
+def _cells() -> dict[str, tuple[int, int]]:
+    """Where each of today's clearings is on the grid: (column, row)."""
+    return {room["id"]: (i % GRID, i // GRID) for i, room in enumerate(world_service.todays_rooms())}
 
 
 def woods_day(now: datetime | None = None) -> str:
@@ -63,8 +65,9 @@ def min_travel_seconds(from_room_id: str | None, to_room_id: str) -> float:
     """The least time anyone could take to walk from one clearing's edge to another's, running."""
     if from_room_id == to_room_id:
         return 0.0
-    a = _CELLS.get(from_room_id) if from_room_id else None
-    b = _CELLS.get(to_room_id)
+    cells = _cells()
+    a = cells.get(from_room_id) if from_room_id else None
+    b = cells.get(to_room_id)
     if a is None or b is None:
         return FRESH_TRAVEL_SECONDS
     dx = max(0.0, abs(a[0] - b[0]) * CELL - 2 * CLEARING_JITTER)
@@ -87,7 +90,7 @@ def pick_landing(taken: list[float], rng: random.Random | None = None) -> float:
 
 def min_travel_from_shore(bearing: float, to_room_id: str) -> float:
     """The least time to walk from a boat landed at this bearing into a clearing."""
-    b = _CELLS.get(to_room_id)
+    b = _cells().get(to_room_id)
     if b is None:
         return FRESH_TRAVEL_SECONDS
     size = GRID * CELL
@@ -114,7 +117,7 @@ def min_travel_from_shore(bearing: float, to_room_id: str) -> float:
 
 async def occupancy() -> dict[str, int]:
     """How many shades are in each clearing (counts only: no names, no ids)."""
-    return {room["id"]: await get_occupancy(room["id"]) for room in ROOMS}
+    return {room["id"]: await get_occupancy(room["id"]) for room in world_service.todays_rooms()}
 
 
 # ---- picking up where you were after a dropped connection ----

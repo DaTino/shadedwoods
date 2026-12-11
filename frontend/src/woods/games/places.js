@@ -16,6 +16,21 @@ export const CLEARING_GAMES = {
   clearing_5: { id: 'darkness', label: 'Hold Back the Dark', when: NIGHT, note: 'The dark comes after dusk. Come back then.' },
   clearing_6: { id: 'bramble', label: 'The Bramble Run' },
   clearing_7: { id: 'goldenfall', label: 'The Golden Fall' },
+  clearing_2: { id: 'fiddleheads', label: 'Watch the fiddleheads' },
+  clearing_8: { id: 'lamplighter', label: 'Light the lamps', when: DUSK, note: 'The lamps are lit at dusk. Come back then.' },
+  clearing_10: { id: 'lastplanks', label: 'Cross the fen' },
+  clearing_11: { id: 'fishing', label: 'Fish from the dam' },
+  clearing_12: { id: 'topofstone', label: 'Climb the stone' },
+  clearing_13: { id: 'windsand', label: 'Dig in the dune' },
+  clearing_14: { id: 'wayout', label: 'Rise with the smoke' },
+  clearing_15: { id: 'upstream', label: 'Leap up the falls' },
+  clearing_16: { id: 'northlight', label: 'Pick by northlight', when: NIGHT, note: 'The berries only show by night, in the northern light.' },
+  clearing_17: { id: 'letgo', label: 'Ride a milkweed seed' },
+  clearing_18: { id: 'whispers', label: 'Listen to the beeches' },
+  clearing_19: { id: 'echo', label: 'Fly into the cave', when: DUSK, note: 'The bats come out at dusk.' },
+  clearing_20: { id: 'embervine', label: 'Jump the Ember Vine' },
+  clearing_21: { id: 'foxfire', label: 'Light the foxfire', when: NIGHT, note: 'The foxfire only shows in the dark.' },
+  clearing_22: { id: 'howl', label: 'Answer the howl', when: NIGHT, note: 'Nothing howls by day. Come back at night.' },
 }
 
 /** Games at the minor places (on the days those places are in the woods). */
@@ -25,6 +40,19 @@ export const SITE_GAMES = {
   mirror: { id: 'twolights', label: 'Two Lights', when: NIGHT, note: 'The pool holds the sky best at night.' },
   chimney: { id: 'woodpile', label: 'The Woodpile', when: DUSK, note: 'Come back at dusk, when a fire would be welcome.' },
   graves: { id: 'statues', label: 'Statues' },
+  stone: { id: 'rubbing', label: 'Take a rubbing' },
+  hollow: { id: 'cache', label: 'Be the squirrel' },
+  shrine: { id: 'candle', label: 'Keep the candle', when: NIGHT, note: 'The candle is lit at night.' },
+  log: { id: 'underlog', label: 'Roll the log' },
+  well: { id: 'wishingwell', label: 'Toss an acorn down the well' },
+  arch: { id: 'gate', label: 'Look through the gate' },
+  signpost: { id: 'paths', label: 'Lay the moving paths' },
+  bench: { id: 'stillness', label: 'Sit, and keep still', when: DUSK, note: 'Come back at dusk, when the woods wake up.' },
+  bell: { id: 'bellrope', label: 'Climb the bell rope' },
+  ribbons: { id: 'ribbons', label: 'Toss a ribbon' },
+  owl: { id: 'owlglide', label: 'Glide with the owl', when: NIGHT, note: 'The owl hunts at night.' },
+  scarecrow: { id: 'scarecrow', label: 'Step inside the scarecrow', when: DUSK, note: 'The crows come in at dusk.' },
+  birches: { id: 'birches', label: 'Watch the birches' },
 }
 
 /**
@@ -56,13 +84,13 @@ const open = (spec, day) => (spec.when == null || day < spec.when ? { ...spec, a
  * Is there a game here? -> {id, label, available, note, place, spot?} or null.
  * at: {x, z, yaw}; here: the clearing you're in (or null); chatOpen: can you take part there;
  * atSummit; day: light.day (0 night … 1 noon); sites; cairns (from cairnSpots); myBoat {x, z} or
- * null; skipping, leafboats: their spotAt()s.
+ * null; skipping, leafboats, stepping: their spotAt()s. A minor place's game comes with its site.
  */
-export function findGameAt({ at, here, chatOpen, atSummit, summit, day, sites, cairns = [], myBoat = null, skipping = null, leafboats = null }) {
+export function findGameAt({ at, here, chatOpen, atSummit, summit, day, sites, cairns = [], myBoat = null, skipping = null, leafboats = null, stepping = null }) {
   if (here && CLEARING_GAMES[here.id] && chatOpen) return { ...open(CLEARING_GAMES[here.id], day), place: here.id }
   for (const site of sites) {
     const spec = SITE_GAMES[site.kind]
-    if (spec && Math.hypot(site.x - at.x, site.z - at.z) < site.clear + 1.5) return { ...open(spec, day), place: site.id }
+    if (spec && Math.hypot(site.x - at.x, site.z - at.z) < site.clear + 1.5) return { ...open(spec, day), place: site.id, site }
   }
   const cairn = cairns.find((c) => Math.hypot(c.x - at.x, c.z - at.z) < 2.6)
   if (cairn) return { id: 'cairn', label: 'Build a cairn', available: true, place: cairn.place, spot: cairn }
@@ -72,6 +100,8 @@ export function findGameAt({ at, here, chatOpen, atSummit, summit, day, sites, c
       : { id: 'stars', label: 'Join the Stars', available: false, note: "Come back when it's dark enough for stars.", place: 'knoll' }
   }
   if (myBoat && Math.hypot(myBoat.x - at.x, myBoat.z - at.z) < 3.5) return { id: 'rowing', label: 'Row out into the dark', available: true, place: 'lake' }
+  const stones = stepping?.spotAt(at.x, at.z)
+  if (stones) return { id: 'steppingstones', label: 'Hop the stepping stones', available: true, place: stones.place, spot: stones }
   const bridge = leafboats?.spotAt(at.x, at.z)
   if (bridge) return { id: 'leafboats', label: 'Drop a leaf from the bridge', available: true, place: bridge.place, spot: bridge }
   const beach = skipping?.spotAt(at.x, at.z, at.yaw)

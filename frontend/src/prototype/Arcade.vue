@@ -104,7 +104,7 @@ onMounted(refresh)
             {{ entry.mode === 'woods' ? 'In the 3D woods' : 'Inset screen' }}<span v-if="entry.together"> · {{ entry.together }}</span>
           </p>
           <p v-if="entries[entry.game.id]?.best" class="ar__best">
-            Practice best {{ entries[entry.game.id].best.score }} · played {{ entries[entry.game.id].plays }}
+            Practice best {{ entry.game.showScore ? entry.game.showScore(entries[entry.game.id].best.score) : entries[entry.game.id].best.score }} · played {{ entries[entry.game.id].plays }}
           </p>
         </div>
         <button type="button" class="ar__play" @click="play(entry)">{{ entry.mode === 'woods' ? 'Go there' : 'Play' }}</button>

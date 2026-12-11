@@ -17,6 +17,7 @@ import { createThrow, tiltQuality } from './skip-physics.js'
 export const SKIPPING = {
   id: 'skipping',
   title: 'Skipping Stones',
+  help: 'Space (or tap) to set the power · again to set the tilt (flat-ish is best) · then tap, tap, tap for spin · Esc or walk away to stop',
   fieldNote: 'Stones skip best tilted about 20° to the water.',
   sounds: ['throw', 'skip', 'splash', 'lapping'],
   /** The keepsake: the stone that made your best skip, and how many. */

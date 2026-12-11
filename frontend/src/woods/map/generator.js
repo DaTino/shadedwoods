@@ -21,13 +21,13 @@ import {
   slice,
   smooth,
 } from './geometry.js'
-import { ROOMS } from './rooms.js'
+import { clearingsFor } from './rooms.js'
 
 export const MAP_VERSION = 1
 
 export const DEFAULTS = {
   grid: 3,
-  cell: 110, // world units per grid cell
+  cell: 150, // world units per grid cell (was 110: widened so there's real woods between places)
   clearingRadius: [11, 14],
   clearingJitter: 14,
   pathAmplitude: 0.32, // how far main paths wander from the straight line, × their length
@@ -43,7 +43,7 @@ export const DEFAULTS = {
 
 const LANDMARK_KINDS = ['stone', 'mushrooms', 'hollow', 'shrine', 'log', 'well']
 
-export function generateWoods(seed, { rooms = ROOMS, ...overrides } = {}) {
+export function generateWoods(seed, { rooms = clearingsFor(seed), ...overrides } = {}) {
   const cfg = { ...DEFAULTS, ...overrides }
   const rng = makeRng(seed)
   const size = cfg.grid * cfg.cell

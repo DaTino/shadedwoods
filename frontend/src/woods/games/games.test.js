@@ -32,7 +32,7 @@ const memory = () => {
   const m = new Map()
   return { getItem: (k) => (m.has(k) ? m.get(k) : null), setItem: (k, v) => m.set(k, String(v)), removeItem: (k) => m.delete(k) }
 }
-const quiet = { play() {}, loop() {}, stopLoop() {}, stopAll() {}, chime() {}, hiss() {}, wake() {}, preload() {} }
+const quiet = { play() {}, loop() {}, stopLoop() {}, stopAll() {}, chime() {}, glide() {}, hiss() {}, wake() {}, preload() {} }
 const traces = () => {
   const t = new Map()
   return {

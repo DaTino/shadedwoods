@@ -68,7 +68,13 @@ export function createTerrain(woods, { padding, ponds = [], hill = chooseHill(wo
   const natural = (x, z) => rolling(x, z) + hillAt(x, z)
 
   // glades: level, or sunk into a bowl
-  const glades = woods.clearings.map((c) => ({ c, level: natural(c.x, c.z), hollow: themeOf(c.id).hollow || 0 }))
+  const glades = woods.clearings.map((c) => {
+    const level = natural(c.x, c.z)
+    const wanted = themeOf(c.id).hollow || 0
+    // a hollow never sinks a glade down to the lake (the water would show through the island)
+    const hollow = shore && wanted > 0 ? Math.min(wanted, Math.max(0, level - (LAKE_LEVEL + 1.2))) : wanted
+    return { c, level, hollow }
+  })
   const gladeShape = (x, z, h) => {
     for (const { c, level, hollow } of glades) {
       const d = Math.hypot(x - c.x, z - c.z)
@@ -139,6 +145,8 @@ export function createTerrain(woods, { padding, ponds = [], hill = chooseHill(wo
     hill,
     streamLevels,
     pondLevel: (p) => pondShapes.find((s) => s.x === p.x && s.z === p.z)?.level ?? height(p.x, p.z),
+    /** How deep a clearing's glade was actually sunk (less than its theme asks, near the lake). */
+    hollowOf: (id) => glades.find((gl) => gl.c.id === id)?.hollow ?? 0,
     gladeLevel: (id) => {
       const g = glades.find((gl) => gl.c.id === id)
       return g ? g.level - g.hollow : 0

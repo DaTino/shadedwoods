@@ -17,21 +17,22 @@
           @pointercancel="onPointerUp"
           @pointerleave="onPointerLeave"
         />
+        <GameIntro v-if="!started" :title="game.title" :help="game.help" @start="begin" />
         <div v-if="ended" class="cab__end">
           <p class="cab__end-line">{{ ended.message }}</p>
-          <p class="cab__end-score">{{ ended.score }}</p>
+          <p class="cab__end-score">{{ show(ended.score) }}</p>
           <p v-if="ended.newBest" class="cab__end-best">Your best ever. It's in your journal.</p>
           <p v-else-if="ended.newToday" class="cab__end-best">Your best today.</p>
-          <p v-if="ended.tonight != null" class="cab__end-tonight">Tonight's best here: {{ ended.tonight }}</p>
+          <p v-if="ended.tonight != null" class="cab__end-tonight">Tonight's best here: {{ show(ended.tonight) }}</p>
           <p class="cab__note">{{ game.fieldNote }}</p>
           <p v-if="!game.continuous" class="cab__end-again">Space or tap to play again · Esc to leave</p>
         </div>
       </div>
       <p class="cab__status">
         <span v-if="status.message" class="cab__message">{{ status.message }}</span>
-        <span>Score {{ status.score }}</span>
-        <span v-if="mine.today">· your best today {{ mine.today.score }}</span>
-        <span v-if="tonight != null">· tonight's best here {{ tonight }}</span>
+        <span>Score {{ show(status.score) }}</span>
+        <span v-if="mine.today">· your best today {{ show(mine.today.score) }}</span>
+        <span v-if="tonight != null">· tonight's best here {{ show(tonight) }}</span>
       </p>
       <p class="cab__help">{{ game.help }} · Esc to leave</p>
     </div>
@@ -42,13 +43,14 @@
 // The inset screen the woods' small games play in: a low-resolution pixel canvas in a parchment
 // frame. Handles input, the score line, the journal and tonight's best; the game does the rest.
 import { onMounted, onUnmounted, ref, shallowRef } from 'vue'
-import { journalFor, recordRound } from './journal.js'
+import GameIntro from './GameIntro.vue'
+import { journalFor, markFound, recordRound } from './journal.js'
 import { sound } from './sound.js'
 
 const props = defineProps({
   /**
    * The game: {id, title, size, help, fieldNote, sounds, controls?, continuous?, scoredByServer?,
-   * create(ctx)}. controls: 'one' (default: Space, ↑ or W is the button, ←/→ steer) or 'dirs'
+   * showScore?(n), create(ctx)}. showScore turns a score into what to show (e.g. a fish's length). controls: 'one' (default: Space, ↑ or W is the button, ←/→ steer) or 'dirs'
    * (arrows/WASD are four directions; Space is the button).
    */
   game: { type: Object, required: true },
@@ -68,13 +70,17 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const canvasEl = ref(null)
+const show = (n) => (n != null && props.game.showScore ? props.game.showScore(n) : n)
 const size = props.game.size
 const scale = ref(3)
 const status = ref({ score: 0 })
 const ended = ref(null)
 const tonight = ref(null)
+markFound(props.game.id, props.storage) // it has a page in your journal now
 const mine = ref(journalFor(props.game.id, props.day, props.storage))
 const instance = shallowRef(null)
+/** The title screen first: the game waits (drawn, still, behind it) until you click or press Space. */
+const started = ref(false)
 
 const dirs = props.game.controls === 'dirs'
 // held/pressed: the button; left/right/up/down: held directions; taps: what was pressed this frame
@@ -112,6 +118,17 @@ function restart() {
   instance.value?.restart()
 }
 
+/** Off the title screen and into the game: a fresh start, by the clock as it is now. */
+function begin() {
+  if (started.value) return
+  started.value = true
+  input.pressed = false
+  input.taps.clear()
+  keys.clear()
+  sound().wake()
+  instance.value?.restart()
+}
+
 function close() {
   emit('close')
 }
@@ -127,7 +144,9 @@ function frame(t) {
   input.right = keys.has('ArrowRight') || keys.has('KeyD')
   input.up = keys.has('ArrowUp') || keys.has('KeyW')
   input.down = keys.has('ArrowDown') || keys.has('KeyS')
-  if (ended.value && !props.game.continuous) {
+  if (!started.value) {
+    // the title screen: the game waits behind it
+  } else if (ended.value && !props.game.continuous) {
     if (input.pressed && t - endedAt > 600) restart()
   } else {
     game.update(dt, input)
@@ -139,7 +158,8 @@ function frame(t) {
     g.imageSmoothingEnabled = false
     game.draw(g, t / 1000)
   }
-  if (t - statusAt > 100) {
+  if (started.value && t - statusAt > 100) {
+    // (not on the title screen: a game's clock-driven lines, like a countdown, would run on behind it)
     statusAt = t
     status.value = game.status()
     if (status.value.tonight !== undefined && status.value.tonight !== null) tonight.value = status.value.tonight
@@ -172,6 +192,13 @@ function onKeyDown(e) {
   if (e.code === 'Escape') {
     e.preventDefault()
     close()
+    return
+  }
+  if (!started.value && ['Space', 'Enter', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {
+    // on the title screen: Space or Enter begins; nothing else reaches the game yet
+    e.preventDefault()
+    e.stopPropagation()
+    if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) begin()
     return
   }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {

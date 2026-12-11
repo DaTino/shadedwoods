@@ -64,7 +64,7 @@ and art, never move.
 no clock). Each stage draws from its own forked random stream, so tuning one stage doesn't reshuffle
 the others.
 
-1. **Clearings.** The 3×3 grid (110-unit cells), each clearing jittered ±14 units, radius 11–14.
+1. **Clearings.** The 3×3 grid (150-unit cells; 110 until they were widened to spread the woods out), each clearing jittered ±14 units, radius 11–14.
 2. **Stream.** Runs edge to edge along one internal grid line (randomly vertical or horizontal),
    meandering with two octaves of noise and pushed clear of glades. Because it's a function of the
    along-axis, "which bank is this on?" is one comparison.
@@ -107,7 +107,7 @@ A 3D view puts this on the ground (y up).
 {
   "version": 1,
   "seed": "2026-10-20",
-  "size": 330,
+  "size": 450,
   "clearings": [{ "id": "clearing_2", "name": "Fern Hollow", "col": 1, "row": 0, "x": 171.2, "z": 49.8, "r": 12.4,
                   "mouths": [{ "edge": "e3", "angle": 2.61 }] }],
   "stream": { "flow": "east", "width": 6.1, "points": [[-20, 118.3], [-18, 118.9]] },
@@ -354,7 +354,7 @@ offline demo has them so far).
 
 ### Minor places
 
-Between the nine clearings and Moonrise Knoll, every day's woods have **9 to 12 minor places**
+Between the nine clearings and Moonrise Knoll, every day's woods have **6 to 8 minor places**
 (`woods/sites.js`), each a different kind. Some stand where trails end. The rest are set in the
 emptiest stretches of woods, well off the paths, so wandering away from the paths finds things.
 Placement greedily takes the open spot furthest from every clearing, the summit and the places
@@ -563,7 +563,7 @@ All under `frontend/src/`:
 | `woods/travel.js` | The walking-time floor, and keeping the server in step as you walk in and out of glades |
 | `woods/terrain.js` | The land: rolling ground, the hill, glade bowls, the stream channel, ponds |
 | `woods/clearings.js` | Each clearing's theme: floor, set piece, light, air, particles, gateway markers |
-| `woods/sites.js` | The 9–12 minor places: kinds, words, and where they go each day |
+| `woods/sites.js` | The 6–8 minor places: kinds, words, and where they go each day |
 | `woods/parchment.js` | The map: parchment, the woods in ink, revealed as you explore |
 | `woods/shore.js` | The island: the coast, the beaches, the lake's level, and where you can walk |
 | `woods/layout.js` | Where every tree, prop, set piece and light stands, and what blocks you |

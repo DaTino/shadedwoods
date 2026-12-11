@@ -73,8 +73,8 @@ def test_travel_floor_grows_with_distance():
     assert floor("clearing_3", "clearing_7") == across
     assert floor(None, "clearing_9") == woods_service.FRESH_TRAVEL_SECONDS
     # the client checks the same numbers (frontend/src/woods/travel.test.js)
-    assert near == pytest.approx(4.4625)
-    assert across == pytest.approx(20.5729, abs=1e-3)
+    assert near == pytest.approx(7.8625)
+    assert across == pytest.approx(30.1891, abs=1e-3)
 
 
 def test_walking_up_from_the_shore_takes_time_too():
@@ -207,9 +207,8 @@ def test_arriving_while_in_a_clearing_needs_a_departure(connect, instant_travel)
 
 
 def test_a_full_clearing_turns_you_away(connect, monkeypatch, instant_travel):
-    room = dict(world_service.ROOM_BY_ID["clearing_2"])
-    room["capacity"] = 1
-    monkeypatch.setitem(world_service.ROOM_BY_ID, "clearing_2", room)
+    room = next(r for r in world_service.todays_rooms() if r["id"] == "clearing_2")
+    monkeypatch.setitem(room, "capacity", 1)
     with connect("first-in@test.example") as a, connect("too-late@test.example") as b:
         woods_join(a)
         assert arrive(a, "clearing_2")["room_id"] == "clearing_2"

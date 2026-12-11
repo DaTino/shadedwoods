@@ -6,15 +6,19 @@
         <button type="button" class="jr__close" aria-label="Close the journal" @click="emit('close')">✕</button>
       </header>
       <p class="jr__intro">Kept on this device, and nowhere else.</p>
-      <section v-for="game in games" :key="game.id" class="jr__game">
+      <p v-if="!found.length" class="jr__blank">
+        Empty, for now. The woods keep small games in their places; each one you come upon gets a page
+        here.
+      </p>
+      <section v-for="game in found" :key="game.id" class="jr__game">
         <canvas :ref="(el) => (canvases[game.id] = el)" width="72" height="48" class="jr__keepsake" />
         <div>
           <h3>{{ game.title }}</h3>
           <p v-if="entries[game.id].best">
-            Best ever {{ entries[game.id].best.score }}<span v-if="entries[game.id].today"> · today {{ entries[game.id].today.score }}</span>
+            Best ever {{ show(game, entries[game.id].best.score) }}<span v-if="entries[game.id].today"> · today {{ show(game, entries[game.id].today.score) }}</span>
             · played {{ entries[game.id].plays }} time{{ entries[game.id].plays === 1 ? '' : 's' }}
           </p>
-          <p v-else class="jr__blank">Not yet. {{ game.where }}</p>
+          <p v-else class="jr__blank">Found, but not yet played to the end. {{ game.where }}</p>
           <p class="jr__note">{{ game.fieldNote }}</p>
         </div>
       </section>
@@ -36,7 +40,10 @@ const props = defineProps({
 const emit = defineEmits(['close'])
 
 const canvases = {}
+const show = (game, n) => (game.showScore ? game.showScore(n) : n)
 const entries = reactive(Object.fromEntries(props.games.map((g) => [g.id, journalFor(g.id, props.day, props.storage)])))
+/** Only the games you've found: the rest stay a surprise. */
+const found = props.games.filter((g) => entries[g.id].found)
 
 function onKey(e) {
   if (e.code === 'Escape' || e.code === 'KeyJ') {
@@ -49,7 +56,7 @@ function onKey(e) {
 onMounted(async () => {
   window.addEventListener('keydown', onKey, true)
   await nextTick()
-  for (const game of props.games) {
+  for (const game of found) {
     const c = canvases[game.id]
     const data = entries[game.id].best?.keepsake
     if (!c || !data) continue

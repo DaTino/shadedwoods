@@ -1,11 +1,12 @@
 """What a night's play leaves behind in today's woods, anonymously, until the woods regrow.
 
 Tallies are counts per game per place (gold leaves caught under the elder, fireflies jarred at the
-pool) that light things for everyone. Traces are small records: lines drawn in the sky (kept only
+pool, acorns in the well's bucket) that light things for everyone. Traces are small records: lines drawn in the sky (kept only
 as how often each line was traced), ghost leaves on the stream (shown only once they're an hour
 old, so they never give away who's about), cairns left standing (one per shade per place: your
 tallest), and lanterns set on the lake. Nothing carries a name; a cairn's owner is kept only as a
-one-way key, so a shade can replace their own.
+one-way key, so a shade can replace their own. Milkweed shoots where seeds came down, acorns other
+shades forgot, and ribbons tied on the wishing tree are kept as plain records.
 """
 from __future__ import annotations
 
@@ -19,11 +20,11 @@ from app.services import woods_service
 from app.services.games_service import valid_place
 
 TTL_SECONDS = 36 * 3600
-TALLY_GAMES = {"goldenfall": 400, "fireflyjar": 200}  # game -> most one round can add
-TRACE_GAMES = {"stars", "leafboats", "cairn", "rowing"}
+TALLY_GAMES = {"goldenfall": 400, "fireflyjar": 200, "wishingwell": 10}  # game -> most one round can add
+TRACE_GAMES = {"stars", "leafboats", "cairn", "rowing", "milkweed", "cache", "ribbons"}
 GHOST_AGE_SECONDS = 3600
 MAX_TRACE_BYTES = 8_000
-KEEP = {"leafboats": 20, "cairn": 12, "rowing": 60}
+KEEP = {"leafboats": 20, "cairn": 12, "rowing": 60, "milkweed": 40, "cache": 12, "ribbons": 40}
 GAP_SECONDS = 2
 
 
@@ -77,6 +78,21 @@ def _valid(game: str, data) -> bool:
         )
     if game == "rowing":
         return _num(data.get("bearing"), -10, 10) and _num(data.get("out"), 0, 1)
+    if game == "milkweed":
+        # where a seed came down: how far from the pod
+        return set(data) == {"d"} and _int(data.get("d"), 0, 3000)
+    if game == "cache":
+        # acorns forgotten in the ground round the hollow oak
+        spots = data.get("spots")
+        return (
+            set(data) == {"spots"}
+            and isinstance(spots, list)
+            and 1 <= len(spots) <= 8
+            and all(isinstance(p, list) and len(p) == 2 and _num(p[0], 0, 160) and _num(p[1], 0, 120) for p in spots)
+        )
+    if game == "ribbons":
+        # a ribbon tied on the wishing tree: which branch, how far along it, what colour
+        return set(data) == {"b", "u", "c"} and _int(data.get("b"), 0, 7) and _num(data.get("u"), 0, 1) and _int(data.get("c"), 0, 7)
     return False
 
 

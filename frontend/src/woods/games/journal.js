@@ -38,11 +38,24 @@ export function recordRound(game, { day, score, keepsake = null }, storage = glo
   return { newToday, newBest, today: g.today, best: g.best, plays: g.plays }
 }
 
-/** What the journal holds for a game: {plays, today, best} (today only if it's from this day). */
+/**
+ * You've found a game (opened it at its place): it has a page in the journal from now on, even before
+ * you finish a round. The journal starts empty, so its games are a surprise until you come upon them.
+ */
+export function markFound(game, storage = globalThis.localStorage) {
+  const journal = read(storage)
+  if (journal.games[game]) return
+  journal.games[game] = { plays: 0, today: null, best: null }
+  write(storage, journal)
+}
+
+/**
+ * What the journal holds for a game: {found, plays, today, best} (today only if it's from this day).
+ */
 export function journalFor(game, day, storage = globalThis.localStorage) {
   const g = read(storage).games[game]
-  if (!g) return { plays: 0, today: null, best: null }
-  return { plays: g.plays, today: g.today?.day === day ? g.today : null, best: g.best }
+  if (!g) return { found: false, plays: 0, today: null, best: null }
+  return { found: true, plays: g.plays, today: g.today?.day === day ? g.today : null, best: g.best }
 }
 
 /**

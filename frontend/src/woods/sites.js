@@ -1,7 +1,7 @@
 /**
  * The woods' minor places: small discoveries between the clearings. Some stand where trails end
  * (the generator's landmarks); the rest are set in the emptiest stretches of woods, well off the
- * paths, as a reward for wandering. Every day's woods have between 9 and 12 of them, each a
+ * paths, as a reward for wandering. Every day's woods have between 6 and 8 of them, each a
  * different kind. Pure data (no Three.js, no DOM), so it's testable in Node.
  *
  * A kind: name and line (shown when you find it), clear (radius kept free of trees), floor (how
@@ -11,7 +11,7 @@
 import { closestPoint, cumulative, makeSpatialHash } from './map/geometry.js'
 import { makeRng } from './map/rng.js'
 
-export const SITE_COUNT = [9, 12]
+export const SITE_COUNT = [6, 8] // (was 9–12: fewer, further apart, so each is more of a find)
 
 export const SITE_KINDS = {
   // these also turn up where trails end (map/generator.js)
@@ -66,10 +66,10 @@ const EDGE_MARGIN = 16 // keep sites well inside the woods
 const PATH_GAP = 6 // a site's own little glade stays this far from any path
 const STREAM_GAP = 4
 const CLEARING_GAP = 14
-const SPACING = [26, 18] // between sites (relaxed if the woods are crowded)
+const SPACING = [40, 28] // between sites (relaxed if the woods are crowded)
 
 /** Every minor place in these woods: [{id, kind, name, line, x, z, clear, trail}]. */
-export function placeSites(woods, { hill, shore = null }) {
+export function placeSites(woods, { hill, shore = null, want = null }) {
   const rng = makeRng(`${woods.seed}/sites`)
   const sites = []
   const make = (id, kind, x, z, trail) => ({ id, kind, ...SITE_KINDS[kind], x, z, trail })
@@ -84,6 +84,7 @@ export function placeSites(woods, { hill, shore = null }) {
   // the emptiest stretches of woods, away from paths, water, clearings, the summit and each other
   const target = rng.int(...SITE_COUNT)
   const unused = rng.shuffle(Object.keys(SITE_KINDS).filter((k) => !sites.some((s) => s.kind === k)))
+  if (want && unused.includes(want)) unused.unshift(...unused.splice(unused.indexOf(want), 1)) // (the arcade, carrying you to one)
   const free = freeGround(woods, hill, rng, shore)
   const anchors = [
     ...woods.clearings.map((c) => ({ x: c.x, z: c.z, r: c.r })),

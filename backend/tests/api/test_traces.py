@@ -92,3 +92,27 @@ def test_new_games_are_scored(client, login):
     me = auth(login("arcade@test.example"))
     assert client.post("/api/v1/games/score", json={"game": "woodpile", "place": "site_3", "score": 900}, headers=me).json()["best"] == 900
     assert client.post("/api/v1/games/score", json={"game": "statues", "place": "site_4", "score": 99_999}, headers=me).status_code == 422
+
+
+def test_the_woods_keep_seeds_acorns_and_ribbons(client, login):
+    me = auth(login("keep@test.example"))
+    gap = traces_service.GAP_SECONDS + 0.05
+    seed = {"game": "milkweed", "place": "clearing_17"}
+    assert client.post("/api/v1/games/traces", json={**seed, "data": {"d": 412}}, headers=me).status_code == 200
+    time.sleep(gap)
+    assert client.post("/api/v1/games/traces", json={**seed, "data": {"d": 9999}}, headers=me).status_code == 422
+    assert client.get("/api/v1/games/traces", params=seed, headers=me).json()["traces"] == [{"data": {"d": 412}, "mine": False}]
+    time.sleep(gap)
+    acorns = {"game": "cache", "place": "site_3"}
+    assert client.post("/api/v1/games/traces", json={**acorns, "data": {"spots": [[30, 40], [90.5, 100]]}}, headers=me).status_code == 200
+    time.sleep(gap)
+    assert client.post("/api/v1/games/traces", json={**acorns, "data": {"spots": [[30, 400]]}}, headers=me).status_code == 422
+    time.sleep(gap)
+    ribbon = {"game": "ribbons", "place": "site_5"}
+    assert client.post("/api/v1/games/traces", json={**ribbon, "data": {"b": 3, "u": 0.42, "c": 1}}, headers=me).status_code == 200
+    time.sleep(gap)
+    assert client.post("/api/v1/games/traces", json={**ribbon, "data": {"b": 3, "u": 0.42, "c": 1, "name": "me"}}, headers=me).status_code == 422
+    well = {"game": "wishingwell", "place": "site_2"}
+    assert client.post("/api/v1/games/tally", json={**well, "amount": 7}, headers=me).json()["count"] == 7
+    time.sleep(gap)
+    assert client.post("/api/v1/games/tally", json={**well, "amount": 11}, headers=me).status_code == 422

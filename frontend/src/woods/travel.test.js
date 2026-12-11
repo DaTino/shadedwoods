@@ -23,18 +23,18 @@ describe('the walking-time floor', () => {
   it('matches the server (backend/app/services/woods_service.py)', () => {
     // tests/api/test_woods.py asserts the same numbers
     assert.equal(minTravelSeconds({ col: 0, row: 0 }, { col: 0, row: 0 }), 0)
-    assert.ok(Math.abs(minTravelSeconds({ col: 0, row: 0 }, { col: 1, row: 0 }) - 4.4625) < 1e-9)
-    assert.ok(Math.abs(minTravelSeconds({ col: 0, row: 0 }, { col: 2, row: 2 }) - 20.5729) < 1e-3)
+    assert.ok(Math.abs(minTravelSeconds({ col: 0, row: 0 }, { col: 1, row: 0 }) - 7.8625) < 1e-9)
+    assert.ok(Math.abs(minTravelSeconds({ col: 0, row: 0 }, { col: 2, row: 2 }) - 30.1891) < 1e-3)
   })
 })
 
 describe('the walking-time floor from a boat', () => {
   it('matches the server (woods_service.min_travel_from_shore)', () => {
     const close = (a, b) => Math.abs(a - b) < 1e-6
-    assert.ok(close(minTravelFromShore(0, { col: 0, row: 1 }, undefined, SHORE_REACH), 18.105))
-    assert.equal(minTravelFromShore(0, { col: 2, row: 1 }), 0)
-    assert.ok(close(minTravelFromShore(Math.PI / 4, { col: 2, row: 2 }), 0.8485342648702401))
-    assert.ok(close(minTravelFromShore(2, { col: 1, row: 0 }), 18.77722035626382))
+    assert.ok(close(minTravelFromShore(0, { col: 0, row: 1 }, undefined, SHORE_REACH), 26.605))
+    assert.ok(close(minTravelFromShore(0, { col: 2, row: 1 }), 1.105))
+    assert.ok(close(minTravelFromShore(Math.PI / 4, { col: 2, row: 2 }), 3.252697320904495))
+    assert.ok(close(minTravelFromShore(2, { col: 1, row: 0 }), 27.57895255220306))
   })
 
   it('is never longer than really walking up from the boat', () => {

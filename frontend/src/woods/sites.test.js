@@ -22,7 +22,7 @@ function grow(seed) {
 }
 
 describe('minor places', () => {
-  it('gives every day 9 to 12, each a different kind', () => {
+  it('gives every day 6 to 8, each a different kind', () => {
     for (const seed of SEEDS) {
       const { sites } = grow(seed)
       assert.ok(sites.length >= SITE_COUNT[0] && sites.length <= SITE_COUNT[1], `${seed}: ${sites.length} sites`)

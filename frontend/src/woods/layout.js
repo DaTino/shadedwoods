@@ -405,12 +405,227 @@ function stageClearing(c, { woods, rng, add, solid, ponds, hearths, clearOfPaths
       mists(theme.mist, 0.2, 0.8)
       break
     }
+    case 'clearing_10': { // Tamarack Fen: gold tamaracks, a boardwalk over black water (ground.js)
+      const [lx, lz] = at(away, c.r * 0.45)
+      hearth(lx, lz)
+      add('lantern', lx, lz, 0.9)
+      solid(lx, lz, 0.3)
+      // pools of black water either side of the boardwalk
+      for (const side of [-1, 1]) {
+        for (const k of [0.32, 0.66]) {
+          const [px, pz] = at(away + side * (0.95 + k * 0.4), c.r * k)
+          const r = c.r * 0.15
+          if (clearOfPaths(px, pz, r + 1)) ponds.push({ x: px, z: pz, r })
+        }
+      }
+      ring(9, () => rng.range(0.78, 1.0) * c.r, ifClear((x, z) => {
+        add(`tamarack_${rng.int(0, 1)}`, x, z, rng.range(2.8, 3.6))
+        solid(x, z, 0.4)
+      }, 2.4), 0.25)
+      scatter(10, 0.3, 0.95, ifClear((x, z) => ponds.every((p) => Math.hypot(x - p.x, z - p.z) > p.r + 0.4) && add(`reeds_${rng.int(0, 1)}`, x, z, 1), 1.4))
+      mists(theme.mist, 0.2, 1)
+      break
+    }
+    case 'clearing_11': { // The Drowned Wood: grey trunks standing in a beaver pond, a fire on the dam
+      const [px, pz] = at(away, c.r * 0.5)
+      const r = c.r * 0.42
+      ponds.push({ x: px, z: pz, r })
+      for (let i = 0; i < 7; i += 1) {
+        const a = rng.range(0, Math.PI * 2)
+        const d = Math.sqrt(rng.next()) * r * 0.85
+        add(`dead_${rng.int(0, 1)}`, px + Math.cos(a) * d, pz + Math.sin(a) * d, rng.range(2.4, 3.2))
+      }
+      // the dam along the near shore, and the fire on it
+      const toMiddle = away + Math.PI
+      const [hx, hz] = [px + Math.cos(toMiddle) * (r + 0.9), pz + Math.sin(toMiddle) * (r + 0.9)]
+      hearth(hx, hz)
+      for (const k of [-0.6, -0.32, 0.32, 0.6]) {
+        const a = toMiddle + k
+        add('log', px + Math.cos(a) * (r + 0.5), pz + Math.sin(a) * (r + 0.5), 2.2)
+      }
+      add('lodge', px + Math.cos(away + 0.6) * r * 0.45, pz + Math.sin(away + 0.6) * r * 0.45, 3.4)
+      add('heron', px + Math.cos(toMiddle + 0.95) * r * 0.85, pz + Math.sin(toMiddle + 0.95) * r * 0.85, 0.8) // it doesn't move
+      scatter(8, 0.15, 0.95, ifClear((x, z) => Math.hypot(x - px, z - pz) > r + 1 && add('stump', x, z, 0.7), 1.4))
+      mists(theme.mist, 0.3, 1)
+      break
+    }
+    case 'clearing_12': { // The Carried Stone: a boulder the size of a cottage, alone in the bracken
+      const [ex, ez] = at(away, c.r * 0.4)
+      add('erratic', ex, ez, 9)
+      solid(ex, ez, 3.8)
+      const [hx, hz] = at(away, c.r * 0.4 - 4.6) // a fire in its lee
+      hearth(hx, hz)
+      for (let k = 1; k <= 4; k += 1) {
+        // smaller stones trailing off the way the ice went
+        const [x, z] = at(away + 0.12 * k, c.r * 0.4 + 3.6 + k * 2.2)
+        if (clearOfPaths(x, z, 1.8)) {
+          add(`boulder_${rng.int(0, 1)}`, x, z, 2.2 - k * 0.3)
+          solid(x, z, 0.8 - k * 0.1)
+        }
+      }
+      scatter(20, 0.2, 0.98, ifClear((x, z) => Math.hypot(x - ex, z - ez) > 4.5 && add(`bracken_${rng.int(0, 1)}`, x, z, rng.range(1.5, 2)), 1.4))
+      mists(theme.mist, 0.4, 1)
+      break
+    }
+    case 'clearing_13': { // Ghost Forest: silver snags standing out of the sand, roots in the air
+      hearth(c.x, c.z)
+      scatter(9, 0.5, 0.95, ifClear((x, z, i) => {
+        add(`snag_${i % 2}`, x, z, rng.range(3.4, 4.4))
+        solid(x, z, 0.4)
+      }, 2.2))
+      scatter(22, 0.2, 1.0, ifClear((x, z) => add('marram', x, z, rng.range(0.9, 1.3)), 1.2))
+      for (let i = 0; i < 3; i += 1) {
+        const [x, z] = at(rng.range(0, Math.PI * 2), rng.range(1.6, 2.4))
+        add('log', x, z, 1.4) // driftwood round the fire
+      }
+      mists(theme.mist, 0.5, 1)
+      break
+    }
+    case 'clearing_14': { // Cedar Tangle: crooked cedars closing in, smoke over a stone hearth
+      hearth(c.x, c.z)
+      ring(7, 1.5, (x, z) => add(`hearthstone_${rng.int(0, 1)}`, x, z, 0.6), 0.2)
+      scatter(22, 0.55, 1.0, ifClear((x, z) => {
+        add(`cedar_${rng.int(0, 1)}`, x, z, rng.range(4, 5))
+        solid(x, z, 0.6)
+      }, 2.4))
+      scatter(10, 0.3, 0.8, ifClear((x, z) => add(`fern_${rng.int(0, 1)}`, x, z, 1.4), 1.4))
+      mists(theme.mist, 0.1, 0.9)
+      break
+    }
+    case 'clearing_15': { // Hemlock Falls: a brook drops into a pool in a hemlock ravine
+      const [fx, fz] = at(away, c.r * 0.98)
+      add('falls', fx, fz, 4.6)
+      solid(fx, fz, 2)
+      const pr = c.r * 0.22
+      const [px, pz] = at(away, c.r * 0.98 - pr - 0.6)
+      ponds.push({ x: px, z: pz, r: pr })
+      for (let i = 0; i < 6; i += 1) {
+        const a = away + Math.PI * (0.42 + i * 0.23)
+        add(`boulder_${i % 2}`, px + Math.cos(a) * (pr + 0.9), pz + Math.sin(a) * (pr + 0.9), 1.3)
+      }
+      const [hx, hz] = at(away + 0.75, c.r * 0.5) // a fire on a ledge beside the falls
+      hearth(hx, hz)
+      const [gx, gz] = at(away + 0.75, c.r * 0.5 + 1.3)
+      add('ledge', gx, gz, 2.6)
+      ring(11, () => rng.range(0.84, 1.03) * c.r, ifClear((x, z) => {
+        if (Math.hypot(x - fx, z - fz) < 4.5) return
+        add(`hemlock_${rng.int(0, 1)}`, x, z, rng.range(4.4, 5.4))
+        solid(x, z, 0.5)
+      }, 2.6), 0.2)
+      scatter(14, 0.3, 0.9, ifClear((x, z) => Math.hypot(x - px, z - pz) > pr + 0.8 && add(`fern_${rng.int(0, 1)}`, x, z, 1.5), 1.4))
+      mists(theme.mist, 0.4, 1.1)
+      break
+    }
+    case 'clearing_16': { // Northlight Heath: scarlet blueberry and bare rock, the whole north sky open
+      hearth(c.x, c.z)
+      ring(8, 1.7, (x, z) => add(`hearthstone_${rng.int(0, 1)}`, x, z, 0.75), 0.15) // the stone hearth
+      scatter(7, 0.55, 1.0, ifClear((x, z) => {
+        add('jackpine', x, z, rng.range(1.6, 2.2))
+        solid(x, z, 0.35)
+      }, 2.2))
+      scatter(6, 0.55, 0.95, ifClear((x, z) => {
+        add(`boulder_${rng.int(0, 1)}`, x, z, rng.range(1, 1.8))
+        solid(x, z, 0.5)
+      }, 1.8))
+      mists(theme.mist, 0.6, 1)
+      break
+    }
+    case 'clearing_17': { // Seedsilk Meadow: milkweed letting go of its silk, goldenrod and asters
+      hearth(c.x, c.z)
+      add('lantern', c.x, c.z, 0.9)
+      solid(c.x, c.z, 0.3)
+      scatter(32, 0.15, 1.0, ifClear((x, z) => add('milkweed', x, z, rng.range(1.3, 1.7)), 1.2))
+      scatter(26, 0.2, 1.0, ifClear((x, z) => add('goldenrod', x, z, rng.range(1.1, 1.5)), 1.2))
+      scatter(22, 0.1, 1.0, ifClear((x, z) => add('aster', x, z, 1.1), 1.0))
+      mists(theme.mist, 0.5, 1.1)
+      break
+    }
+    case 'clearing_18': { // Whispering Beeches: smooth grey trunks, pale leaves that never fall
+      const [bx, bz] = at(away, c.r * 0.62)
+      add('beech_0', bx, bz, 8)
+      solid(bx, bz, 0.8)
+      const [lx, lz] = at(away, c.r * 0.3)
+      hearth(lx, lz)
+      add('lantern_hang', lx, lz, 2.5)
+      solid(lx, lz, 0.35)
+      ring(9, () => rng.range(0.78, 1.0) * c.r, ifClear((x, z) => {
+        if (Math.hypot(x - bx, z - bz) < 4) return
+        add(`beech_${rng.int(0, 1)}`, x, z, rng.range(5, 6.4))
+        solid(x, z, 0.5)
+      }, 2.6), 0.3)
+      scatter(10, 0.3, 0.9, ifClear((x, z) => add(`bracken_${rng.int(0, 1)}`, x, z, 1.3), 1.4))
+      mists(theme.mist)
+      break
+    }
+    case 'clearing_19': { // Coldbreath Sink: a sinkhole in the limestone, a cave mouth breathing mist
+      hearth(c.x, c.z)
+      const [mx, mz] = at(away, c.r * 0.92)
+      add('cave', mx, mz, 6)
+      solid(mx, mz, 2.6)
+      ring(12, () => rng.range(0.85, 1.05) * c.r, ifClear((x, z) => {
+        if (Math.hypot(x - mx, z - mz) < 4) return
+        add('ledge', x, z, rng.range(2.2, 3))
+        solid(x, z, 0.9)
+      }, 2.4), 0.2)
+      scatter(16, 0.4, 0.95, ifClear((x, z) => add(`fern_${rng.int(0, 1)}`, x, z, rng.range(1.4, 1.9)), 1.4))
+      for (let i = 0; i < 3; i += 1) {
+        // mist pouring from the cave mouth, pooling on the floor
+        const [x, z] = at(away + rng.range(-0.3, 0.3), c.r * rng.range(0.6, 0.85))
+        add('mist', x, z, rng.range(5, 7), { y: 0.05, opacity: 0.35 })
+      }
+      mists(theme.mist, 0.1, 0.8)
+      break
+    }
+    case 'clearing_20': { // The Old Burn: black snags, fireweed, a stump still glowing inside
+      hearth(c.x, c.z)
+      scatter(8, 0.5, 1.0, ifClear((x, z, i) => {
+        add(`burnt_${i % 2}`, x, z, rng.range(3.2, 4))
+        solid(x, z, 0.4)
+      }, 2.2))
+      scatter(9, 0.5, 0.95, ifClear((x, z) => {
+        add('jackpine', x, z, rng.range(0.9, 1.3)) // young ones: their cones open in a fire's heat
+        solid(x, z, 0.25)
+      }, 1.8))
+      scatter(18, 0.2, 1.0, ifClear((x, z) => add('fireweed', x, z, rng.range(0.8, 1)), 1.2))
+      mists(theme.mist, 0.4, 1)
+      break
+    }
+    case 'clearing_21': { // Foxfire Clearing: fallen logs glowing green in the dark
+      hearth(c.x, c.z)
+      scatter(10, 0.55, 0.95, ifClear((x, z) => {
+        add(rng.next() < 0.6 ? 'foxlog' : 'log', x, z, rng.range(2, 2.6))
+        solid(x, z, 0.6)
+      }, 1.8))
+      scatter(14, 0.2, 0.9, ifClear((x, z) => add('mushroom', x, z, 0.45), 1))
+      ring(5, c.r * 0.97, ifClear((x, z) => {
+        add(`dead_${rng.int(0, 1)}`, x, z, 3)
+        solid(x, z, 0.4)
+      }, 2.4), 0.3)
+      mists(theme.mist, 0.3, 1)
+      break
+    }
+    case 'clearing_22': { // Howling Ridge: bare rock and juniper above the woods, a fire in a ring of stones
+      hearth(c.x, c.z)
+      ring(8, 1.7, (x, z) => add(`hearthstone_${rng.int(0, 1)}`, x, z, 0.75), 0.15)
+      scatter(12, 0.35, 1.0, ifClear((x, z) => add('juniper', x, z, rng.range(1.8, 2.4)), 1.6))
+      scatter(7, 0.55, 1.0, ifClear((x, z) => {
+        add(`boulder_${rng.int(0, 1)}`, x, z, rng.range(1.2, 2.2))
+        solid(x, z, 0.6)
+      }, 1.8))
+      scatter(3, 0.7, 1.0, ifClear((x, z) => {
+        add('jackpine', x, z, rng.range(1.4, 1.9))
+        solid(x, z, 0.3)
+      }, 2.2))
+      mists(theme.mist, 0.6, 1)
+      break
+    }
     default:
       hearth(c.x, c.z)
   }
   // every hearth is solid underfoot (you can't walk into a fire or a pool)
   const h = hearths[hearths.length - 1]
-  if (theme.focal !== 'pool') solid(h.x, h.z, theme.focal.startsWith('lantern') ? 0.3 : 0.7)
+  const hearthR = { pool: 0, stumpfire: 1.2, foxfire: 1.1 }[theme.focal] ?? (theme.focal.startsWith('lantern') ? 0.3 : 0.7)
+  if (hearthR) solid(h.x, h.z, hearthR)
 }
 
 function gateway(kind, x, z, { add, solid, rng }) {
@@ -448,6 +663,49 @@ function gateway(kind, x, z, { add, solid, rng }) {
       break
     case 'reeds':
       add(`reeds_${rng.int(0, 1)}`, x, z, 1.4)
+      break
+    case 'tamarack':
+      add(`tamarack_${rng.int(0, 1)}`, x, z, 2.8)
+      solid(x, z, 0.4)
+      break
+    case 'stump':
+      add('stump', x, z, 0.8)
+      solid(x, z, 0.3)
+      break
+    case 'snag':
+      add(`snag_${rng.int(0, 1)}`, x, z, 3.4)
+      solid(x, z, 0.4)
+      break
+    case 'cedar':
+      add(`cedar_${rng.int(0, 1)}`, x, z, 4)
+      solid(x, z, 0.6)
+      break
+    case 'jackpine':
+      add('jackpine', x, z, 1.8)
+      solid(x, z, 0.35)
+      break
+    case 'goldenrod':
+      add('goldenrod', x, z, 1.2)
+      break
+    case 'beech':
+      add(`beech_${rng.int(0, 1)}`, x, z, 4.6)
+      solid(x, z, 0.5)
+      break
+    case 'ledge':
+      add('ledge', x, z, 2.4)
+      solid(x, z, 0.8)
+      break
+    case 'burnt':
+      add(`burnt_${rng.int(0, 1)}`, x, z, 3.2)
+      solid(x, z, 0.4)
+      break
+    case 'logs':
+      add('log', x, z, 2.2)
+      solid(x, z, 0.5)
+      break
+    case 'cairn':
+      add('cairn', x, z, 1.2)
+      solid(x, z, 0.4)
       break
     default:
       break

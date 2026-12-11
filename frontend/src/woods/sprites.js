@@ -378,6 +378,14 @@ function boulder(rng) {
   })
 }
 
+/** A dark stone for a ring round a fire (the fire lights it; a pale one would glare). */
+function hearthStone(rng) {
+  return makeSprite(10, 7, (s) => {
+    const inside = (x, y) => ((x - 4.5) / 4.5) ** 2 + ((y - 4) / 3.5) ** 2 <= 1
+    shadeShape(s, rng, P.stone.slice(0, 3), inside, { cx: 4.5, cy: 3.5, rx: 4.5, ry: 3.5, rimChance: 0.15 })
+  })
+}
+
 function standingStone(rng, { w = 9, h = 22, runes = true } = {}) {
   return makeSprite(w, h, (s) => {
     const r = w - 2
@@ -821,6 +829,417 @@ function spirit() {
   })
 }
 
+// ---------------------------------------------------------------- the pool's clearings (clearing_10 on)
+
+/** A tamarack: a narrow cone of gold needles, thinning as they let go. */
+function tamarack(rng) {
+  return makeSprite(18, 44, (s) => {
+    const cx = 8.5
+    for (let y = 8; y < 44; y += 1) {
+      s.set(8, y, P.bark[1])
+      s.set(9, y, P.bark[2])
+    }
+    const inside = (x, y) => {
+      if (y < 2 || y > 38) return false
+      const k = (y - 2) / 36
+      return Math.abs(x - cx) <= 1 + k * 6.5 + Math.sin(y * 1.7) * 1.2
+    }
+    shadeShape(s, rng, P.tamarack, (x, y) => inside(x, y) && rng.next() > 0.3, { cx, cy: 20, rx: 8, ry: 18, rimChance: 0.25 })
+    for (let i = 0; i < 10; i += 1) s.set(rng.range(1, 17), rng.range(30, 43), pick(P.tamarack, rng.range(0.5, 1)))
+  })
+}
+
+/** A white cedar: dense and dark, grown crooked, leaning. */
+function cedarTree(rng) {
+  return makeSprite(24, 40, (s) => {
+    const lean = rng.range(-0.25, 0.25)
+    for (let y = 22; y < 40; y += 1) {
+      const x = 11 + (40 - y) * lean
+      s.set(x, y, P.bark[2])
+      s.set(x + 1, y, P.bark[1])
+    }
+    const list = []
+    for (let i = 0; i < 9; i += 1) {
+      const y = 6 + (i / 8) * 22
+      list.push([11 + (40 - y) * lean + rng.range(-3, 3), y, rng.range(3.5, 6)])
+    }
+    shadeShape(s, rng, P.cedar, blobs(list), { cx: 12, cy: 16, rx: 10, ry: 14, rimChance: 0.3 })
+  })
+}
+
+/** An old hemlock: dark, its boughs drooping, its leader nodding over. */
+function hemlock(rng) {
+  return makeSprite(24, 48, (s) => {
+    const cx = 11.5
+    for (let y = 38; y < 48; y += 1) {
+      s.set(11, y, P.bark[1])
+      s.set(12, y, P.bark[0])
+    }
+    const inside = (x, y) => {
+      if (y < 1 || y > 41) return false
+      const k = (y - 1) / 40
+      const droop = (y % 7) / 7 // each tier wider at its bottom
+      return Math.abs(x - cx) <= 0.5 + k * 9 * (0.75 + droop * 0.35)
+    }
+    shadeShape(s, rng, P.hemlock, (x, y) => inside(x, y) && rng.next() > 0.08, { cx, cy: 20, rx: 10, ry: 20, rimChance: 0.45 })
+    s.set(cx + 1, 0, P.hemlock[2])
+  })
+}
+
+/** A beech: a smooth grey trunk with old carvings, keeping its pale dead leaves. */
+function beech(rng) {
+  return makeSprite(28, 44, (s) => {
+    for (let y = 18; y < 44; y += 1) for (let x = 12; x <= 15; x += 1) s.set(x, y, pick(P.beechBark, 0.2 + ((x - 12) / 4) * 0.7))
+    for (let i = 0; i < 3; i += 1) {
+      const y = rng.int(26, 36)
+      s.line(12, y, 14, y + rng.int(-1, 1), P.beechBark[0]) // carvings, grown wide and unreadable
+    }
+    s.line(14, 22, 21, 14, P.beechBark[1])
+    s.line(13, 24, 6, 16, P.beechBark[1])
+    s.line(14, 19, 15, 8, P.beechBark[1])
+    const list = [[14, 12, 8]]
+    for (let i = 0; i < 6; i += 1) list.push([rng.range(5, 23), rng.range(4, 18), rng.range(3.5, 6.5)])
+    autumnCrown(s, rng, P.beechLeaf, list, { cx: 14, cy: 12, rx: 12, ry: 10, thin: 0.32, falling: 5, below: 30 })
+  })
+}
+
+/** A dead tree of some other wood: bleached silver (its roots in the air, where the dunes moved on) or charred. */
+function snag(rng, pal, { roots = false } = {}) {
+  return makeSprite(24, 42, (s) => {
+    const base = roots ? 34 : 42
+    for (let y = 10; y < base; y += 1) {
+      s.set(11, y, pal[1])
+      s.set(12, y, pal[2])
+    }
+    const branch = (x, y, angle, len, depth) => {
+      const x1 = x + Math.cos(angle) * len
+      const y1 = y - Math.sin(angle) * len
+      s.line(x, y, x1, y1, depth === 0 ? pal[2] : pal[1])
+      if (Math.cos(angle) > 0) s.set(x1, y1, pal[3])
+      if (depth < 1) branch(x1, y1, angle + rng.range(0.3, 0.7), len * 0.55, depth + 1)
+    }
+    branch(11.5, 11, Math.PI / 2 + rng.range(-0.3, 0.3), 5, 0)
+    for (let i = 0; i < 3; i += 1) branch(11.5, rng.range(14, 26), Math.PI / 2 + (i % 2 ? 1 : -1) * rng.range(0.6, 1.2), rng.range(4, 7), 0)
+    if (roots) for (let i = 0; i < 6; i += 1) s.line(11.5, base - 1, 11.5 + rng.range(-9, 9), base + rng.range(2, 7), pal[i % 2 ? 1 : 2])
+  })
+}
+
+/** A young or wind-stunted jack pine: scraggly and open. */
+function jackpine(rng) {
+  return makeSprite(14, 24, (s) => {
+    for (let y = 8; y < 24; y += 1) s.set(7, y, P.bark[1])
+    const list = []
+    for (let i = 0; i < 6; i += 1) list.push([7 + rng.range(-3, 3), 3 + i * 3, rng.range(1.8, 3.2)])
+    const inside = blobs(list)
+    shadeShape(s, rng, P.pine, (x, y) => inside(x, y) && rng.next() > 0.25, { cx: 7, cy: 10, rx: 6, ry: 10, rimChance: 0.3 })
+  })
+}
+
+/** A grey heron, standing in the shallows. It doesn't move. */
+function heron() {
+  return makeSprite(10, 20, (s) => {
+    s.line(4, 19, 4, 13, P.heron[0])
+    s.line(6, 19, 5, 13, P.heron[0])
+    for (let y = 8; y <= 13; y += 1) {
+      for (let x = 2; x <= 7; x += 1) if (((x - 4.5) / 3) ** 2 + ((y - 10.5) / 3) ** 2 <= 1) s.set(x, y, pick(P.heron, 0.3 + (x - 2) / 8))
+    }
+    s.line(5, 8, 6, 5, P.heron[2])
+    s.line(6, 5, 5, 3, P.heron[2])
+    s.set(5, 2, P.heron[3])
+    s.set(6, 2, P.heron[3])
+    s.line(7, 2, 9, 3, '#b8a060')
+    s.set(4, 1, P.heron[0])
+  })
+}
+
+/** A deer at the edge of the trees, side on, head up. */
+function deer() {
+  return makeSprite(16, 15, (s) => {
+    for (let y = 5; y <= 9; y += 1) for (let x = 3; x <= 11; x += 1) if (((x - 7) / 4.6) ** 2 + ((y - 7) / 2.6) ** 2 <= 1) s.set(x, y, y < 7 ? '#8a6040' : '#6a4630')
+    for (const x of [4, 5, 10, 11]) s.line(x, 9, x, 14, '#4a3222')
+    s.line(11, 6, 13, 2, '#7a5236')
+    s.set(13, 1, '#8a6040')
+    s.set(14, 2, '#8a6040')
+    s.set(15, 2, '#3a2a1e')
+    s.line(12, 0, 11, -1, '#c8b8a0')
+    s.set(12, 1, '#6a4630')
+    s.set(3, 6, '#e8e0d0') // the white of its tail
+  })
+}
+
+/** A fox, trotting, its tail out. */
+function fox() {
+  return makeSprite(13, 7, (s) => {
+    for (let x = 3; x <= 9; x += 1) for (let y = 2; y <= 4; y += 1) s.set(x, y, y === 4 ? '#e8d8c0' : '#c8602a')
+    s.line(9, 1, 11, 2, '#c8602a')
+    s.set(12, 3, '#2a1a10')
+    s.set(10, 0, '#8a3a1a')
+    for (const x of [4, 8]) s.line(x, 5, x, 6, '#2a1a10')
+    s.line(0, 3, 2, 3, '#c8602a')
+    s.set(0, 2, '#e8e0d0')
+  })
+}
+
+/** A hare, sitting up, ears high. */
+function hare() {
+  return makeSprite(8, 9, (s) => {
+    for (let y = 4; y <= 8; y += 1) for (let x = 1; x <= 5; x += 1) if (((x - 3) / 2.4) ** 2 + ((y - 6.5) / 2.4) ** 2 <= 1) s.set(x, y, '#8a7a62')
+    s.line(4, 3, 4, 0, '#7a6a52')
+    s.line(5, 3, 6, 0, '#7a6a52')
+    s.set(5, 4, '#2a2018')
+    s.set(1, 7, '#e8e0d0')
+  })
+}
+
+/** An owl on a branch, watching. */
+function owlPerched() {
+  return makeSprite(9, 11, (s) => {
+    s.line(0, 10, 8, 10, '#3a2c20')
+    for (let y = 2; y <= 9; y += 1) for (let x = 2; x <= 6; x += 1) if (((x - 4) / 2.6) ** 2 + ((y - 5.5) / 4.2) ** 2 <= 1) s.set(x, y, y < 5 ? '#8a7258' : '#6a5440')
+    s.set(3, 3, '#f0d060', true)
+    s.set(5, 3, '#f0d060', true)
+    s.set(2, 1, '#6a5440')
+    s.set(6, 1, '#6a5440')
+  })
+}
+
+/** A crow on the wing (two frames), and one settled on the ground. */
+function crow(frame) {
+  return makeSprite(11, 5, (s) => {
+    s.line(3, 2, 7, 2, '#101014')
+    s.line(4, 3, 7, 3, '#101014')
+    s.set(8, 2, '#101014')
+    s.set(9, 2, '#3a3a30')
+    const up = frame === 0
+    s.line(0, up ? 0 : 4, 4, 2, '#18181e')
+    s.line(10, up ? 0 : 4, 6, 2, '#18181e')
+  })
+}
+function crowSitting() {
+  return makeSprite(7, 6, (s) => {
+    for (let y = 1; y <= 4; y += 1) for (let x = 1; x <= 4; x += 1) s.set(x, y, '#101014')
+    s.set(5, 1, '#101014')
+    s.set(6, 1, '#3a3a30')
+    s.set(0, 3, '#18181e')
+    s.line(2, 5, 3, 5, '#2a2a2a')
+  })
+}
+
+/** A small autumn leaf, floating. */
+function leafSprite() {
+  return makeSprite(5, 4, (s) => {
+    s.line(0, 2, 4, 1, '#c86a2a')
+    s.line(1, 1, 3, 3, '#a8502a')
+    s.set(2, 2, '#e09040')
+  })
+}
+
+/** A beaver lodge: a mound of mud and sticks. */
+function lodge(rng) {
+  return makeSprite(26, 12, (s) => {
+    for (let y = 0; y < 12; y += 1) {
+      for (let x = 0; x < 26; x += 1) if (((x - 13) / 13) ** 2 + ((y - 12) / 11) ** 2 <= 1) s.set(x, y, pick(P.wood, 0.1 + rng.next() * 0.5))
+    }
+    for (let i = 0; i < 14; i += 1) {
+      const x = rng.range(2, 24)
+      const y = rng.range(3, 11)
+      s.line(x, y, x + rng.range(-4, 4), y + rng.range(-2, 2), pick(P.bark, rng.range(0.4, 1)))
+    }
+  })
+}
+
+/** A stump the beavers chewed to a point. */
+function gnawedStump(rng) {
+  return makeSprite(8, 10, (s) => {
+    for (let y = 4; y < 10; y += 1) for (let x = 1; x <= 6; x += 1) s.set(x, y, pick(P.bark, 0.25 + ((x - 1) / 6) * 0.6 + (rng.next() - 0.5) * 0.1))
+    s.line(2, 4, 3, 1, P.wood[3])
+    s.line(5, 4, 4, 1, P.wood[2])
+    s.set(3, 0, P.wood[3])
+    s.set(4, 2, P.wood[3])
+    s.set(3, 3, P.wood[2])
+  })
+}
+
+/** A glacial erratic: a lone boulder as big as a cottage, split down one side, crusted with lichen. */
+function erratic(rng) {
+  return makeSprite(44, 28, (s) => {
+    const inside = (x, y) => ((x - 22) / 21.5) ** 2 + ((y - 17) / 15) ** 2 <= 1 && y < 28 && !(y < 6 && Math.abs(x - 26) < 2)
+    shadeShape(s, rng, P.stone.slice(0, 4), inside, { cx: 22, cy: 13, rx: 22, ry: 14, rimChance: 0.2, noise: 0.35 }) // darker: a fire burns right beside it
+    s.line(26, 4, 24, 27, P.stone[0])
+    s.line(27, 5, 25, 27, P.stone[1])
+    for (let i = 0; i < 45; i += 1) {
+      const x = rng.range(3, 41)
+      const y = rng.range(3, 25)
+      if (inside(Math.round(x), Math.round(y))) s.set(x, y, rng.next() < 0.6 ? '#9aa88c' : '#c8ccb0')
+    }
+  })
+}
+
+/** Marram grass on the dunes, bent by the wind. */
+function marram(rng) {
+  return makeSprite(12, 12, (s) => {
+    const bend = rng.range(1.5, 3)
+    for (let i = 0; i < 9; i += 1) {
+      const x = 1 + i * 1.1
+      s.line(x, 11, x + bend, rng.int(0, 5), pick(P.marram, rng.next()))
+    }
+  })
+}
+
+/** A brook dropping over a lip of rock: rock either side, a pale column of water, spray at its foot. */
+function falls(rng) {
+  return makeSprite(26, 44, (s) => {
+    for (let y = 0; y < 44; y += 1) {
+      for (let x = 0; x < 26; x += 1) {
+        const side = x < 6 + Math.sin(y * 0.4) * 1.5 || x > 19 + Math.sin(y * 0.5) * 1.5
+        if (side || y < 5) s.set(x, y, pick(P.stone, 0.15 + (x / 26) * 0.4 + (rng.next() - 0.5) * 0.25))
+      }
+    }
+    for (let i = 0; i < 30; i += 1) s.set(rng.range(0, 25), rng.range(0, 43), pick(P.moss2, rng.next()))
+    for (let x = 7; x <= 18; x += 1) {
+      for (let y = 4; y < 40; y += 1) {
+        const streak = (x * 7 + Math.floor(y / 3) * 3) % 5
+        s.set(x, y, pick(P.falls, streak < 2 ? 0.05 : streak < 4 ? 0.35 : 0.7), streak < 2)
+      }
+    }
+    for (let x = 4; x < 22; x += 1) for (let y = 39; y < 44; y += 1) if (rng.next() < 0.6) s.set(x, y, pick(P.falls, rng.range(0, 0.5)), rng.next() < 0.3)
+  })
+}
+
+/** Milkweed stalks, their pods split, the silk spilling out. */
+function milkweed(rng) {
+  return makeSprite(12, 16, (s) => {
+    for (let i = 0; i < 3; i += 1) {
+      const x = 2 + i * 4 + rng.range(-1, 1)
+      const top = rng.int(2, 5)
+      s.line(x, 15, x + rng.range(-1, 1), top, pick(P.milkweed, rng.next()))
+      const py = top + rng.int(2, 5)
+      s.set(x + 1, py, P.milkweed[2])
+      s.set(x + 1, py + 1, P.milkweed[1])
+      s.set(x + 2, py - 1, P.silk, true)
+      s.set(x + 3, py - 2, P.silk, true)
+    }
+  })
+}
+
+function goldenrod(rng) {
+  return makeSprite(10, 14, (s) => {
+    for (let i = 0; i < 4; i += 1) {
+      const x = 1 + i * 2.4
+      const top = rng.int(1, 4)
+      s.line(x, 13, x + 0.5, top + 3, P.reed[1])
+      for (let k = 0; k < 4; k += 1) s.set(x + 1 + rng.int(-1, 1), top + k, pick(P.goldenrod, rng.range(0.3, 1)))
+    }
+  })
+}
+
+function aster(rng) {
+  return makeSprite(10, 7, (s) => {
+    for (let i = 0; i < 7; i += 1) {
+      const x = rng.range(1, 9)
+      const y = rng.range(1, 4)
+      s.line(x, 6, x, y + 1, P.reed[0])
+      s.set(x, y, pick(P.aster, rng.next()))
+      s.set(x + 1, y, P.goldenrod[3])
+    }
+  })
+}
+
+/** Fireweed, the first thing back after a fire, gone to seed at the top. */
+function fireweed(rng) {
+  return makeSprite(9, 16, (s) => {
+    for (let i = 0; i < 3; i += 1) {
+      const x = 1 + i * 3
+      const top = rng.int(1, 5)
+      s.line(x, 15, x, top + 4, P.reed[1])
+      for (let k = 0; k < 5; k += 1) s.set(x + (k % 2), top + k, k < 2 ? P.silk : pick(P.fireweed, rng.range(0.3, 1)))
+    }
+  })
+}
+
+/** Low juniper on bare rock, wind-flattened, with dusky berries. */
+function juniper(rng) {
+  return makeSprite(20, 9, (s) => {
+    const inside = blobs([[7, 6, 4], [12, 6, 4.5], [16, 7, 3], [4, 7, 3]])
+    shadeShape(s, rng, P.juniper, (x, y) => inside(x, y) && y > 1, { cx: 12, cy: 5, rx: 10, ry: 4, rimChance: 0.35 })
+    for (let i = 0; i < 6; i += 1) s.set(rng.range(3, 17), rng.range(3, 8), '#5a7aa0')
+  })
+}
+
+/** A flat block of limestone, in layers, moss along its top. */
+function ledge(rng) {
+  return makeSprite(20, 9, (s) => {
+    const lime = ['#3e4247', '#4b5056', '#5c626a', '#727a84']
+    for (let y = 1; y < 9; y += 1) {
+      for (let x = 0; x < 20; x += 1) {
+        if (y < 3 && (x < 2 || x > 17)) continue
+        s.set(x, y, pick(lime, 0.75 - Math.floor(y / 3) * 0.25 + (rng.next() - 0.5) * 0.2))
+      }
+    }
+    for (let x = 0; x < 20; x += 1) if (rng.next() < 0.4) s.set(x, 1, pick(P.moss2, rng.next()))
+  })
+}
+
+/** The mouth of a cave in the limestone, breathing cold air, ferns round its brow. */
+function caveMouth(rng) {
+  return makeSprite(32, 20, (s) => {
+    const lime = ['#32353a', '#3e4247', '#4b5056', '#5c626a']
+    for (let y = 0; y < 20; y += 1) {
+      for (let x = 0; x < 32; x += 1) {
+        if (((x - 16) / 9) ** 2 + ((y - 20) / 13) ** 2 <= 1) s.set(x, y, '#030407')
+        else if (((x - 16) / 16) ** 2 + ((y - 20) / 20) ** 2 <= 1) s.set(x, y, pick(lime, 0.3 + (x / 32) * 0.5 + (rng.next() - 0.5) * 0.3))
+      }
+    }
+    for (let i = 0; i < 20; i += 1) s.set(rng.range(2, 30), rng.range(1, 10), pick(P.fernGreen, rng.next()))
+  })
+}
+
+/** Fallen logs threaded with foxfire, glowing a faint cold green (two frames, the glow shifting). */
+function foxfire(frame) {
+  const rng = makeRng(`foxfire/${frame}`)
+  return makeSprite(22, 10, (s) => {
+    for (const [y0, x0, x1] of [[7, 0, 20], [4, 3, 21], [1, 6, 16]]) {
+      for (let y = y0; y < y0 + 3; y += 1) for (let x = x0; x <= x1; x += 1) s.set(x, y, pick(P.bark, 0.2 + (y - y0) * 0.2 + (rng.next() - 0.5) * 0.2))
+    }
+    for (let i = 0; i < 34; i += 1) {
+      const x = Math.round(rng.range(1, 20))
+      const y = Math.round(rng.range(1, 9))
+      if (s.has(x, y)) s.set(x, y, pick(P.foxfire, rng.next()), true)
+    }
+  })
+}
+
+/** One fallen log with foxfire in its cracks. */
+function foxLog(rng) {
+  const plain = log(rng)
+  return makeSprite(plain.w, plain.h, (s) => {
+    copyInto(s, plain)
+    for (let i = 0; i < 10; i += 1) s.set(rng.range(1, 20), rng.range(2, 6), pick(P.foxfire, rng.next()), true)
+  })
+}
+
+/** A great charred stump, still glowing red in its cracks (two frames). */
+function stumpFire(frame) {
+  const rng = makeRng(`stumpfire/${frame}`)
+  return makeSprite(16, 14, (s) => {
+    for (let y = 3; y < 14; y += 1) {
+      for (let x = 1; x <= 14; x += 1) {
+        if (y < 5 && (x < 3 || x > 12)) continue
+        s.set(x, y, pick(P.charred, 0.2 + ((x - 1) / 14) * 0.6 + (rng.next() - 0.5) * 0.3))
+      }
+    }
+    for (let x = 3; x <= 12; x += 2) s.line(x, 3, x + rng.int(-1, 1), rng.int(0, 2), P.charred[2])
+    const cracks = makeRng('stumpfire/cracks') // the same cracks in both frames; only the glow changes
+    for (let i = 0; i < 3; i += 1) {
+      let x = cracks.range(3, 12)
+      for (let y = 5; y < 13; y += 1) {
+        x += cracks.range(-0.8, 0.8)
+        if (cracks.next() < 0.75) s.set(x, y, pick(P.ember, frame ? rng.range(0.35, 1) : rng.range(0.5, 1)), true) // mostly deep red, a smoulder
+      }
+    }
+  })
+}
+
 // ---------------------------------------------------------------- atlas
 
 /** Build every sprite and pack them: {canvas, cells: {name: {u0, v0, u1, v1, w, h}}}. */
@@ -859,6 +1278,14 @@ export function buildAtlas(seed = 'twilight') {
     bush_1: bush(r('bu1'), P.amber),
     boulder_0: boulder(r('bo0')),
     boulder_1: boulder(r('bo1')),
+    deer: deer(),
+    fox: fox(),
+    hare: hare(),
+    owl_perched: owlPerched(),
+    crow_0: crow(0),
+    crow_1: crow(1),
+    crow_sit: crowSitting(),
+    leaf_small: leafSprite(),
     stone_0: standingStone(r('s0')),
     stone_1: standingStone(r('s1')),
     stone_2: standingStone(r('s2')),
@@ -904,6 +1331,40 @@ export function buildAtlas(seed = 'twilight') {
     stumplantern: stumpLantern(),
     boat_side: boatSide(r('boat')),
     boat_end: boatEnd(r('boat-end')),
+    // the pool's clearings (clearing_10 on)
+    tamarack_0: tamarack(r('ta0')),
+    tamarack_1: tamarack(r('ta1')),
+    cedar_0: cedarTree(r('ce0')),
+    cedar_1: cedarTree(r('ce1')),
+    hemlock_0: hemlock(r('he0')),
+    hemlock_1: hemlock(r('he1')),
+    beech_0: beech(r('be0')),
+    beech_1: beech(r('be1')),
+    snag_0: snag(r('sn0'), P.silver, { roots: true }),
+    snag_1: snag(r('sn1'), P.silver),
+    burnt_0: snag(r('bn0'), P.charred),
+    burnt_1: snag(r('bn1'), P.charred),
+    jackpine: jackpine(r('jp')),
+    heron: heron(),
+    lodge: lodge(r('lodge')),
+    stump: gnawedStump(r('stump')),
+    erratic: erratic(r('erratic')),
+    marram: marram(r('marram')),
+    falls: falls(r('falls')),
+    milkweed: milkweed(r('milk')),
+    goldenrod: goldenrod(r('gold')),
+    aster: aster(r('aster')),
+    fireweed: fireweed(r('fw')),
+    juniper: juniper(r('jun')),
+    ledge: ledge(r('ledge')),
+    cave: caveMouth(r('cave')),
+    foxlog: foxLog(r('foxlog')),
+    foxfire_0: foxfire(0),
+    foxfire_1: foxfire(1),
+    stumpfire_0: stumpFire(0),
+    stumpfire_1: stumpFire(1),
+    hearthstone_0: hearthStone(r('hs0')),
+    hearthstone_1: hearthStone(r('hs1')),
   }
 
   const W = 512

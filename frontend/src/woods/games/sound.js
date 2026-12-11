@@ -197,6 +197,28 @@ export function createSound() {
       osc.stop(t + duration + 0.05)
     },
 
+    /**
+     * A soft tone sliding through freqs (Hz) over duration seconds, made in code: a far-off howl or
+     * a bell's hum, kept very simple.
+     */
+    glide(freqs, { volume = 0.1, duration = 1, delay = 0 } = {}) {
+      if (!wake() || !freqs.length) return
+      const t = ctx.currentTime + delay
+      const osc = ctx.createOscillator()
+      const gain = ctx.createGain()
+      osc.type = 'sine'
+      osc.frequency.setValueAtTime(freqs[0], t)
+      freqs.forEach((f, i) => i && osc.frequency.linearRampToValueAtTime(f, t + (duration * i) / (freqs.length - 1)))
+      gain.gain.setValueAtTime(0, t)
+      gain.gain.linearRampToValueAtTime(volume, t + Math.min(0.25, duration / 4))
+      gain.gain.setValueAtTime(volume, t + duration * 0.75)
+      gain.gain.linearRampToValueAtTime(0, t + duration)
+      osc.connect(gain)
+      gain.connect(master)
+      osc.start(t)
+      osc.stop(t + duration + 0.05)
+    },
+
     get volume() {
       return settings.volume
     },

@@ -221,6 +221,34 @@ void main() {
 }
 `
 
+// the northern lights: green curtains low over the north, folding and drifting (Northlight Heath)
+const AURORA_VERT = /* glsl */ `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}
+`
+
+const AURORA_FRAG = /* glsl */ `
+uniform float uTime;
+uniform float uStrength;
+varying vec2 vUv;
+void main() {
+  float x = vUv.x * 40.0;
+  // the curtains' lower hem wavers, and they're brightest along it, fading as they rise
+  float hem = 0.06 + 0.05 * sin(x * 0.45 + uTime * 0.12) + 0.03 * sin(x * 1.3 - uTime * 0.2);
+  float above = vUv.y - hem;
+  float lit = above < 0.0 ? 0.0 : smoothstep(0.0, 0.03, above) * exp(-above * 2.8);
+  float fold = 0.55 + 0.45 * sin(x * 0.9 + sin(x * 0.23 + uTime * 0.25) * 2.5 + uTime * 0.1);
+  float rays = 0.75 + 0.25 * sin(x * 7.0 + uTime * 0.6 + sin(x * 0.4) * 2.0);
+  float ends = sin(vUv.x * 3.14159);
+  float a = fold * rays * lit * ends * uStrength;
+  vec3 col = mix(vec3(0.3, 1.0, 0.6), vec3(0.6, 0.35, 0.95), smoothstep(0.15, 0.7, above));
+  gl_FragColor = vec4(col * a * 0.6, 1.0);
+}
+`
+
 const STAR_FRAG = /* glsl */ `
 varying vec3 vColor;
 varying float vBright;
@@ -319,6 +347,19 @@ export function createSkyView({ treelineCanvas }) {
   stars.renderOrder = behind(starMat, -4)
   group.add(stars)
 
+  // the northern lights, over the north (see setAurora)
+  const auroraU = { uTime: { value: 0 }, uStrength: { value: 0 } }
+  const auroraMat = keep(
+    new THREE.ShaderMaterial({ uniforms: auroraU, vertexShader: AURORA_VERT, fragmentShader: AURORA_FRAG, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, transparent: true }),
+  )
+  // an arc of curtain round the north (-z), from just above the horizon up toward the zenith
+  const aurora = new THREE.Mesh(keep(new THREE.CylinderGeometry(DOME_R - 30, DOME_R - 30, 220, 48, 1, true, Math.PI - 1.15, 2.3)), auroraMat)
+  aurora.position.y = 130
+  aurora.frustumCulled = false
+  aurora.renderOrder = behind(auroraMat, -3)
+  aurora.visible = false
+  group.add(aurora)
+
   // tonight's lines between stars, shared by everyone (see setLines)
   const lineGeo = keep(new THREE.BufferGeometry())
   const lineMat = keep(new THREE.ShaderMaterial({ uniforms: starU, vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, blending: THREE.AdditiveBlending }))
@@ -392,6 +433,11 @@ export function createSkyView({ treelineCanvas }) {
 
   return {
     group,
+    /** The northern lights: 0 (none) to 1 (bright). */
+    setAurora(strength) {
+      auroraU.uStrength.value = strength
+      aurora.visible = strength > 0.01
+    },
     /** Lines drawn in tonight's sky: [{a, b, count}] (catalogue rows). The more often, the brighter. */
     setLines(list) {
       const pos = []
@@ -427,6 +473,7 @@ export function createSkyView({ treelineCanvas }) {
       starU.uVisibility.value = light.starVisibility
       starU.uLimit.value = light.limitingMag
       starU.uTime.value = time
+      auroraU.uTime.value = time
       planetU.uVisibility.value = Math.min(1, light.starVisibility * 1.6 + 0.15 * (1 - light.day))
       sky.planets.forEach((p, k) => {
         planetGeo.attributes.position.setXYZ(k, ...p.dir)
