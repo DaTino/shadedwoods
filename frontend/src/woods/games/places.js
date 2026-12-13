@@ -8,7 +8,7 @@ const NIGHT = 0.35 // light.day below this: dark enough
 const DUSK = 0.6
 const STARLIGHT = 0.2
 
-/** Games in the clearings (once you're in, and the clearing's open). */
+/** Games in the clearings (offered once you've sat down there). */
 export const CLEARING_GAMES = {
   clearing_1: { id: 'fireflyjar', label: 'Firefly Jar', when: NIGHT, note: 'The fireflies come out after dusk.' },
   clearing_3: { id: 'wisps', label: 'Wisp Line' },
@@ -80,14 +80,16 @@ export function cairnSpots({ shore, stream, summit }) {
 
 const open = (spec, day) => (spec.when == null || day < spec.when ? { ...spec, available: true } : { ...spec, available: false })
 
+/** The clearing's own game, for those sitting in it: {id, label, available, note, place} or null. */
+export const clearingGameAt = (clearingId, day) => (CLEARING_GAMES[clearingId] ? { ...open(CLEARING_GAMES[clearingId], day), place: clearingId } : null)
+
 /**
- * Is there a game here? -> {id, label, available, note, place, spot?} or null.
- * at: {x, z, yaw}; here: the clearing you're in (or null); chatOpen: can you take part there;
- * atSummit; day: light.day (0 night … 1 noon); sites; cairns (from cairnSpots); myBoat {x, z} or
+ * Is there a game right where you're standing? -> {id, label, available, note, place, spot?} or null.
+ * (A clearing's own game isn't one of these: see clearingGameAt.)
+ * at: {x, z, yaw}; atSummit; day: light.day (0 night … 1 noon); sites; cairns (from cairnSpots); myBoat {x, z} or
  * null; skipping, leafboats, stepping: their spotAt()s. A minor place's game comes with its site.
  */
-export function findGameAt({ at, here, chatOpen, atSummit, summit, day, sites, cairns = [], myBoat = null, skipping = null, leafboats = null, stepping = null }) {
-  if (here && CLEARING_GAMES[here.id] && chatOpen) return { ...open(CLEARING_GAMES[here.id], day), place: here.id }
+export function findGameAt({ at, atSummit, summit, day, sites, cairns = [], myBoat = null, skipping = null, leafboats = null, stepping = null }) {
   for (const site of sites) {
     const spec = SITE_GAMES[site.kind]
     if (spec && Math.hypot(site.x - at.x, site.z - at.z) < site.clear + 1.5) return { ...open(spec, day), place: site.id, site }

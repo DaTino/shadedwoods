@@ -49,40 +49,27 @@
 
     <canvas v-show="mapOpen" ref="mapCanvas" class="tw__map" @pointerdown.stop="toggleMap" />
 
-    <Transition name="chat">
-      <section v-if="here && !mapOpen && !cabinet && !skipHud.active && !woodsGame" class="tw__chat" aria-label="Clearing chat">
-        <div ref="logEl" class="tw__log" role="log" aria-live="polite">
-          <p v-if="!visibleLog.length" class="tw__quiet">{{ chatState.open ? quietLine : chatState.note }}</p>
-          <p v-for="m in visibleLog" :key="m.id" class="tw__line" :style="{ opacity: m.opacity }">
-            <button
-              v-if="m.shadeId && !m.mine"
-              type="button"
-              class="tw__who tw__who--button"
-              :style="{ color: m.color }"
-              :title="`${m.name}: block or report`"
-              @click="selectShade(m.shadeId, m.name, $event.currentTarget)"
-            >
-              {{ m.name }}
-            </button>
-            <span v-else class="tw__who" :style="{ color: m.color }">{{ m.name }}</span>
-            <span>{{ m.text }}</span>
-          </p>
-          <p v-if="visibleLog.length && !chatState.open" class="tw__quiet">{{ chatState.note }}</p>
-        </div>
-        <form class="tw__say" @submit.prevent="say">
-          <input
-            ref="inputEl"
-            v-model="draft"
-            maxlength="300"
-            :placeholder="chatState.open ? `Say something ${gatherWord}…  (Enter)` : '…'"
-            :disabled="!chatState.open"
-            aria-label="Message"
-            autocomplete="off"
-            @keydown.esc="inputEl?.blur()"
-          />
-          <button type="submit" :disabled="!chatState.open || !draft.trim()">Say</button>
-        </form>
-      </section>
+    <CompassRose v-show="!mapOpen" ref="compass" class="tw__compass" />
+
+    <!-- sitting in a clearing: who's here, the talk, and the clearing's game -->
+    <Transition name="panel">
+      <ClearingPanel
+        v-if="seated && here && !mapOpen && !cabinet"
+        ref="panel"
+        v-model:draft="draft"
+        :name="here.name"
+        :line="themeOf(here.id).subtitle"
+        :people="people"
+        :lines="visibleLog"
+        :open="chatState.open"
+        :note="chatState.note"
+        :quiet="`Say something ${gatherWord}, or just stay a while.`"
+        :game="clearingGame"
+        @say="say"
+        @play="openGame(clearingGame)"
+        @stand="stand"
+        @select-shade="(who, el) => selectShade(who.shadeId, who.name, el)"
+      />
     </Transition>
 
     <aside v-if="toolsOpen" class="tw__tools" aria-label="Tools">
@@ -143,18 +130,24 @@
       <span class="tw__narrow">Left side: drag to walk · right side: drag to look</span>
     </p>
 
-    <!-- the woods' small games -->
-    <button
-      v-if="gamePrompt && !cabinet && !skipHud.active && !woodsGame && !woodsIntro && !mapOpen"
-      type="button"
-      class="tw__play"
-      :class="{ 'tw__play--off': !gamePrompt.available }"
-      :disabled="!gamePrompt.available"
-      @click="openGame"
-    >
-      <template v-if="gamePrompt.available"><kbd>Space</kbd> {{ gamePrompt.label }}</template>
-      <template v-else>{{ gamePrompt.note }}</template>
-    </button>
+    <!-- on your feet: what's being said here, and what you can do, one above the other -->
+    <div v-if="!seated && !mapOpen && !cabinet && !skipHud.active && !woodsGame && !woodsIntro" class="tw__foot">
+      <Transition name="fade">
+        <div v-if="here && (lastSaid.length || !chatState.open)" class="tw__strip" role="log" aria-live="polite" aria-label="Talk in this clearing">
+          <p v-for="m in lastSaid" :key="m.id" :style="{ opacity: m.opacity }">
+            <span class="tw__who" :style="{ color: m.color }">{{ m.name }}</span><span>{{ m.text }}</span>
+          </p>
+          <p v-if="!chatState.open" class="tw__quiet">{{ chatState.note }}</p>
+        </div>
+      </Transition>
+      <button v-if="gamePrompt" type="button" class="tw__play" :class="{ 'tw__play--off': !gamePrompt.available }" :disabled="!gamePrompt.available" @click="openGame(gamePrompt)">
+        <template v-if="gamePrompt.available"><kbd>Space</kbd> {{ gamePrompt.label }}</template>
+        <template v-else>{{ gamePrompt.note }}</template>
+      </button>
+      <button v-if="here && chatState.open" type="button" class="tw__play" @click="sit()">
+        <kbd>{{ gamePrompt?.available ? 'Enter' : 'Space' }}</kbd> Sit {{ gatherWord }}
+      </button>
+    </div>
     <SkippingHud v-if="skipHud.active" :hud="skipHud.state" :note="SKIPPING.fieldNote" />
     <GameIntro v-if="woodsIntro" woods :title="woodsIntro.title" :help="woodsIntro.help" @start="beginWoods" />
     <WoodsGameHud
@@ -210,13 +203,18 @@ import Journal from './games/Journal.vue'
 import SkippingHud from './games/SkippingHud.vue'
 import WoodsGameHud from './games/WoodsGameHud.vue'
 import GameIntro from './games/GameIntro.vue'
+import ClearingPanel from './ClearingPanel.vue'
+import CompassRose from './CompassRose.vue'
+import { bearingOf } from './compass.js'
+import { makeRoom } from './labels.js'
+import { seatedView } from './seat.js'
 import { createBests } from './games/bests.js'
 import { journalFor, markFound, practiceStorage, recordRound } from './games/journal.js'
 import { createLeafBoats, LEAF_BOATS } from './games/leafboats.js'
 import { BE_THE_SCARECROW, createScarecrow } from './games/scarecrow.js'
 import { createSteppingStones, STEPPING_STONES } from './games/steppingstones.js'
 import { createStillness, STILLNESS } from './games/stillness.js'
-import { cairnSpots, findGameAt } from './games/places.js'
+import { cairnSpots, clearingGameAt, findGameAt } from './games/places.js'
 import { createSkipping, SKIPPING } from './games/skipping.js'
 import { gameById, JOURNAL_GAMES } from './games/registry.js'
 import { sound } from './games/sound.js'
@@ -265,8 +263,12 @@ const summitName = SUMMIT_NAME
 const glCanvas = ref(null)
 const mapCanvas = ref(null)
 const labelsEl = ref(null)
-const logEl = ref(null)
-const inputEl = ref(null)
+const panel = ref(null) // the sitting panel (its input has focus(), blur())
+const compass = ref(null)
+/** Sitting in a clearing: its id, or null while you're on your feet. */
+const seated = ref(null)
+/** The clearing's own game, offered once you've sat down. */
+const clearingGame = shallowRef(null)
 const failed = ref('')
 const here = ref(null) // the clearing you're standing in
 const atSummit = ref(false)
@@ -344,7 +346,10 @@ const visibleLog = computed(() =>
     .map((m) => ({ ...m, opacity: Math.max(0.15, 1 - (now.value - m.ts) / MESSAGE_LIFETIME_MS) })),
 )
 const chatState = computed(() => company.value?.chat(here.value?.id) ?? { open: false, note: null })
-watch(visibleLog, () => nextTick(() => logEl.value && (logEl.value.scrollTop = logEl.value.scrollHeight)))
+/** The last few things said, for those passing through. */
+const lastSaid = computed(() => visibleLog.value.slice(-3))
+/** Who else is in this clearing (looked at afresh each second, with the clock). */
+const people = computed(() => (now.value && company.value?.people(here.value?.id)) || [])
 // the server turned down something you said: give it back to edit
 watch(
   () => company.value?.bounced?.value,
@@ -364,11 +369,6 @@ const GATHER_WORDS = {
   foxfire: 'by the glowing logs',
 }
 const gatherWord = computed(() => GATHER_WORDS[themeOf(here.value?.id).focal] || 'here')
-const quietLine = computed(() => {
-  const sub = themeOf(here.value?.id).subtitle
-  return `${sub[0].toUpperCase()}${sub.slice(1)}. Say something, or just stay a while.`
-})
-
 let renderer = null
 let camera = null
 let lowRes = null
@@ -381,6 +381,9 @@ let last = 0
 let time = 0
 let seq = 0
 let camY = null
+let seatBlend = 0 // 0 on your feet … 1 settled in your seat
+let seatView = null // the view you're settling into (or getting up from)
+let seatShift = { x: 0, y: 0 } // how far the picture moves over, so the panel doesn't cover the fire
 let skyClock = Date.now()
 let skyComputedAt = -Infinity
 let sky = null
@@ -422,6 +425,8 @@ function build() {
   world?.traceView?.dispose()
   woodsGame.value = null
   woodsIntro.value = null
+  seated.value = null
+  seatBlend = 0
   woodsHud.value = null
   world?.view.dispose()
   saveMemory()
@@ -460,6 +465,7 @@ function build() {
     sitesFound: new Set(),
     swell: new Map(),
     lastReveal: null,
+    seats: new Map(), // clearing id -> the view from your seat there (worked out when you first sit)
   }
   mapView = createParchmentMap(mapCanvas.value, { woods, layout, hill, sites, seed: props.seed })
   recallMemory()
@@ -603,6 +609,7 @@ function resize() {
   camera.fov = Math.min(100, Math.max(68, neededVertical))
   camera.updateProjectionMatrix()
   if (mapOpen.value) mapView?.resize()
+  measurePanel()
 }
 
 watch(dither, (v) => post && (post.material.uniforms.uDither.value = v ? 1 : 0))
@@ -715,7 +722,9 @@ function placeLabels() {
   const crowd = company.value
   const st = world.ctrl.state
   const live = new Set()
-  crowd.spirits.forEach((s) => {
+  const shown = []
+  const me = seated.value ? crowd.me(here.value?.id) : null
+  ;(me ? [...crowd.spirits, me] : crowd.spirits).forEach((s) => {
     live.add(s.key)
     const el = labelFor(s)
     const at = crowd.placeOf(s, gather)
@@ -724,18 +733,22 @@ function placeLabels() {
       el.style.display = 'none'
       return
     }
-    project.set(at.x, terrain.height(at.x, at.z) + at.y + 0.9, at.z).project(camera)
+    project.set(at.x, terrain.height(at.x, at.z) + at.y + 0.6, at.z).project(camera)
     if (project.z > 1 || Math.abs(project.x) > 1.1 || Math.abs(project.y) > 1.1) {
       el.style.display = 'none'
       return
     }
     el.style.display = 'block'
-    el.style.transform = `translate(-50%, -100%) translate(${((project.x + 1) / 2) * window.innerWidth}px, ${((1 - project.y) / 2) * window.innerHeight}px)`
+    shown.push({ el, x: ((project.x + 1) / 2) * window.innerWidth, y: ((1 - project.y) / 2) * window.innerHeight })
     el.style.opacity = String(Math.min(1, (24 - dist) / 8))
     el.children[0].textContent = s.said?.text ?? ''
-    el.children[1].textContent = s.name
+    el.children[1].textContent = s === me && s.name !== 'You' ? `${s.name} (you)` : s.name
     el.children[1].style.color = s.color
   })
+  // names and words make room for each other: the lowest stay put, the rest move up clear of them
+  for (const l of shown) Object.assign(l, { w: l.el.offsetWidth, h: l.el.offsetHeight })
+  makeRoom(shown)
+  for (const l of shown) l.el.style.transform = `translate(-50%, -100%) translate(${l.x}px, ${l.y}px)`
   for (const [key, el] of labelNodes) {
     if (live.has(key)) continue
     el.remove()
@@ -793,6 +806,10 @@ function updateDynamic() {
     if (!at || s.fade <= 0) continue
     dyn.add('spirit', at.x, H(at.x, at.z) + at.y - 0.35, at.z, 0.75, { tint: hexTint(s.color), opacity: s.fade })
   }
+  // and you, once you've sat down, where the others see you
+  const me = seatBlend > 0 ? crowd.me(here.value?.id) : null
+  const myPlace = me && crowd.placeOf(me, gather)
+  if (myPlace) dyn.add('spirit', myPlace.x, H(myPlace.x, myPlace.z) + myPlace.y - 0.35, myPlace.z, 0.75, { tint: hexTint(me.color), opacity: seatBlend })
   // company in clearings you're not in: unnamed lights round the fire, seen from afar
   for (const h of layout.hearths) {
     const n = Math.min(6, crowd.glows(h.clearing))
@@ -951,6 +968,33 @@ function checkPlaces() {
   caption.value = near
 }
 
+const ahead = new THREE.Vector3()
+const standingAt = new THREE.Vector3()
+const standingTurn = new THREE.Quaternion()
+const seatTurn = new THREE.Quaternion()
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+/** Ease the camera from where you stand into your seat by the fire, and back when you get up. */
+function settle(dt) {
+  const was = seatBlend
+  const step = calm.matches ? 1 : dt / 1.2
+  seatBlend = Math.max(0, Math.min(1, seatBlend + (seated.value ? step : -step)))
+  if (!seatBlend || !seatView) {
+    if (was) camera.clearViewOffset()
+    return
+  }
+  const k = smoothstep(0, 1, seatBlend)
+  standingAt.copy(camera.position)
+  standingTurn.copy(camera.quaternion)
+  camera.position.set(...seatView.from)
+  camera.lookAt(...seatView.at)
+  seatTurn.copy(camera.quaternion)
+  camera.position.lerpVectors(standingAt, camera.position, k)
+  camera.quaternion.slerpQuaternions(standingTurn, seatTurn, k)
+  const { w, h, scale } = overlay.value
+  camera.setViewOffset(w, h, (seatShift.x / scale) * k, (seatShift.y / scale) * k, w, h)
+}
+
 function frame(t) {
   raf = requestAnimationFrame(frame)
   const dt = Math.min(0.05, last ? (t - last) / 1000 : 0)
@@ -958,7 +1002,7 @@ function frame(t) {
   time += dt
   const { ctrl, terrain } = world
 
-  const typing = document.activeElement === inputEl.value
+  const typing = isTyping()
   const k = (code) => !typing && keys.has(code)
   const input = {
     forward: (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0) + touch.forward,
@@ -968,7 +1012,7 @@ function frame(t) {
   }
   const playing = cabinet.value || skipHud.value.active || journalOpen.value || woodsGame.value || woodsIntro.value
   if (skipHud.value.active && (input.forward || input.turn || input.strafe)) stopSkipping() // walking away stops it
-  const st = ctrl.update(dt, mapOpen.value || playing ? {} : input)
+  const st = ctrl.update(dt, mapOpen.value || playing || seated.value ? {} : input)
   if (woodsGame.value === 'stars') {
     // look up toward the figure
     const look = world.stars.look
@@ -986,10 +1030,11 @@ function frame(t) {
   }
   if (t - promptAt > 150 && !playing) {
     promptAt = t
-    gamePrompt.value = findGame()
+    gamePrompt.value = seated.value ? null : findGame()
+    clearingGame.value = seated.value ? clearingGameAt(seated.value, light.day) : null
   }
   const lookKeys = (k('KeyR') || k('PageUp') ? 1 : 0) - (k('KeyF') || k('PageDown') ? 1 : 0)
-  if (lookKeys) ctrl.lookBy(lookKeys * 1.2 * dt)
+  if (lookKeys && !seated.value) ctrl.lookBy(lookKeys * 1.2 * dt)
 
   const eye = terrain.height(st.x, st.z) + EYE_HEIGHT + Math.sin(st.bob) * 0.07
   camY = camY === null ? eye : camY + (eye - camY) * Math.min(1, dt * 12)
@@ -1007,6 +1052,10 @@ function frame(t) {
     camera.position.set(...playView.from)
     camera.lookAt(...playView.at)
   }
+
+  if (!leafView && !playView) settle(dt)
+  camera.getWorldDirection(ahead)
+  compass.value?.point(bearingOf(ahead.x, ahead.z))
 
   advanceSky(dt)
   const fog = applyAtmosphere()
@@ -1062,8 +1111,6 @@ function findGame() {
   const st = world.ctrl.state
   return findGameAt({
     at: { x: st.x, z: st.z, yaw: st.yaw },
-    here: here.value,
-    chatOpen: chatState.value.open,
     atSummit: atSummit.value,
     summit: world.layout.summit,
     day: light.day,
@@ -1099,8 +1146,45 @@ function woodsHeld() {
   return { left: k('KeyA') || k('ArrowLeft'), right: k('KeyD') || k('ArrowRight'), up: k('KeyW') || k('ArrowUp'), down: k('KeyS') || k('ArrowDown') }
 }
 
-function openGame() {
-  const game = gamePrompt.value
+/** Keep the gathering clear of the panel: beside it on a wide screen, above it on a narrow one. */
+function measurePanel() {
+  const el = panel.value?.$el
+  if (!el) return
+  seatShift = window.innerWidth <= 720 ? { x: 0, y: el.offsetHeight / 2 } : { x: (el.offsetWidth + 16) / 2, y: 0 }
+}
+
+/** Sit down with whoever's in this clearing. talk: start typing straight away. */
+function sit({ talk = false } = {}) {
+  const c = here.value
+  if (!c || seated.value || !chatState.value.open) return
+  audio.wake()
+  keys.clear()
+  Object.assign(touch, { id: null, forward: 0, turn: 0 })
+  drag = null
+  if (!world.seats.has(c.id)) {
+    const tallOf = (b) => (b.w * (atlas.cells[b.sprite]?.h ?? 1)) / (atlas.cells[b.sprite]?.w ?? 1)
+    world.seats.set(c.id, seatedView({ hearth: world.gather.get(c.id), clearing: c, boards: world.layout.boards, height: world.terrain.height, tallOf }))
+  }
+  seatView = world.seats.get(c.id)
+  seated.value = c.id
+  gamePrompt.value = null
+  clearingGame.value = clearingGameAt(c.id, light.day)
+  nextTick(() => {
+    measurePanel()
+    if (talk) panel.value?.focus()
+  })
+}
+
+/** Back on your feet, where you sat down. */
+function stand() {
+  panel.value?.blur()
+  seated.value = null
+  promptAt = 0
+}
+// carried off, or the woods have regrown: you're not sitting there any more
+watch(here, (c) => seated.value && c?.id !== seated.value && stand())
+
+function openGame(game) {
   if (!game?.available || cabinet.value || skipHud.value.active || woodsGame.value || woodsIntro.value) return
   audio.wake()
   keys.clear()
@@ -1321,8 +1405,11 @@ function toggleMap() {
   if (mapOpen.value) nextTick(() => mapView?.resize())
 }
 
+/** Typing something (in the panel, or the tools), so the keys aren't for walking. */
+const isTyping = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !['checkbox', 'range'].includes(document.activeElement.type)
+const WALKING = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
 function onKeyDown(e) {
-  if (document.activeElement === inputEl.value) return
   if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return
   if (cabinet.value || journalOpen.value) return // they have their own keys
   if (woodsIntro.value) {
@@ -1361,9 +1448,29 @@ function onKeyDown(e) {
       return
     }
   }
-  if (e.code === 'Space' && gamePrompt.value?.available && !mapOpen.value) {
+  if (seated.value && !mapOpen.value) {
+    if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return // the button's own
+    if (e.code === 'Escape') {
+      stand()
+      return
+    }
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (!e.repeat && clearingGame.value?.available && chatState.value.open) openGame(clearingGame.value)
+      return
+    }
+    if (e.code === 'Enter') {
+      e.preventDefault()
+      panel.value?.focus()
+      return
+    }
+    if (WALKING.has(e.code)) stand() // up, and off you go
+  }
+  if (e.code === 'Space' && !mapOpen.value && (gamePrompt.value?.available || here.value)) {
     e.preventDefault()
-    openGame()
+    if (e.repeat) return
+    if (gamePrompt.value?.available) openGame(gamePrompt.value)
+    else sit()
     return
   }
   if (e.code === 'KeyJ' && !mapOpen.value) {
@@ -1380,9 +1487,9 @@ function onKeyDown(e) {
     toggleMap()
     return
   }
-  if (e.code === 'Enter' && here.value) {
+  if (e.code === 'Enter' && here.value && !mapOpen.value) {
     e.preventDefault()
-    inputEl.value?.focus()
+    sit({ talk: true })
     return
   }
   if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code.startsWith('Page')) e.preventDefault()
@@ -1394,6 +1501,10 @@ function onKeyUp(e) {
 }
 
 function onPointerDown(e) {
+  if (seated.value) {
+    panel.value?.blur() // (the view holds still while you're sitting)
+    return
+  }
   if (WOODS_PLAY[woodsGame.value]) {
     woodsInput.taps.add('button') // a tap: notice it, or hop
     woodsInput.pressed = true
@@ -1418,7 +1529,6 @@ function onPointerDown(e) {
   } else if (e.button === 0) {
     drag = { x: e.clientX, y: e.clientY }
   }
-  inputEl.value?.blur()
 }
 
 function onPointerMove(e) {
@@ -1739,32 +1849,43 @@ button[aria-pressed='true'] {
   cursor: pointer;
 }
 
-.tw__chat {
+.tw__compass {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+}
+.tw__foot {
   position: absolute;
   left: 50%;
-  bottom: 1rem;
+  bottom: 1.1rem;
   transform: translateX(-50%);
-  width: min(34rem, calc(100% - 2rem));
-  padding: 0.6rem 0.7rem 0.7rem;
-  border: 1px solid rgba(150, 160, 230, 0.25);
-  border-radius: 6px;
-  background: rgba(6, 8, 24, 0.72);
-  backdrop-filter: blur(3px);
+  width: min(34rem, calc(100% - 13rem));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  pointer-events: none;
 }
-.chat-enter-active,
-.chat-leave-active {
-  transition: opacity 0.6s ease, transform 0.6s ease;
+.tw__foot > button {
+  pointer-events: auto;
 }
-.chat-enter-from,
-.chat-leave-to {
+.tw__strip {
+  width: 100%;
+  text-align: center;
+  text-shadow: 0 1px 4px #000, 0 0 8px #000;
+  font-size: 0.92rem;
+}
+.tw__strip p {
+  margin: 0.12rem 0;
+  overflow-wrap: anywhere;
+}
+.panel-enter-active,
+.panel-leave-active {
+  transition: opacity 0.5s ease;
+}
+.panel-enter-from,
+.panel-leave-to {
   opacity: 0;
-  transform: translate(-50%, 10px);
-}
-.tw__log {
-  max-height: 9.5rem;
-  overflow-y: auto;
-  margin-bottom: 0.5rem;
-  scrollbar-width: thin;
 }
 .tw__quiet {
   margin: 0.2rem 0;
@@ -1772,32 +1893,11 @@ button[aria-pressed='true'] {
   color: #8f95c4;
   font-size: 0.88rem;
 }
-.tw__line {
-  margin: 0.15rem 0;
-  font-size: 0.92rem;
-  user-select: text;
-}
 .tw__who {
   margin-right: 0.45rem;
   font-weight: bold;
 }
-.tw__who--button {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-weight: bold;
-  font-size: inherit;
-  cursor: pointer;
-}
-.tw__who--button:hover {
-  text-decoration: underline dotted;
-}
 .tw__play {
-  position: absolute;
-  left: 50%;
-  bottom: 1.1rem;
-  transform: translateX(-50%);
   padding: 0.45rem 1rem;
   border: 1px solid #5a3d1f;
   border-radius: 999px;
@@ -1835,18 +1935,6 @@ button[aria-pressed='true'] {
   text-align: center;
   pointer-events: none;
 }
-.tw__say input:disabled {
-  opacity: 0.6;
-}
-.tw__say {
-  display: flex;
-  gap: 0.4rem;
-}
-.tw__say input {
-  flex: 1;
-  min-width: 0;
-}
-
 .tw__tools {
   position: absolute;
   top: 3.6rem;
@@ -1936,6 +2024,26 @@ button[aria-pressed='true'] {
 }
 
 @media (max-width: 720px) {
+  .tw__hud-buttons {
+    gap: 0.3rem;
+  }
+  .tw__hud-buttons :deep(button) {
+    padding: 0.3rem 0.5rem;
+  }
+  .tw__hud h1 {
+    font-size: 0.95rem;
+  }
+  .tw__compass {
+    top: 3.4rem; /* under the buttons, clear of the title */
+    right: 1rem;
+    bottom: auto;
+    left: auto;
+    width: 3.6rem;
+    height: 3.6rem;
+  }
+  .tw__foot {
+    width: calc(100% - 1.5rem);
+  }
   .tw__wide,
   .tw__hud kbd {
     display: none;

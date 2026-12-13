@@ -153,9 +153,9 @@ Smaller still, and not counted among the eighteen:
 
 ## Games
 
-All forty-five are found at their places with a **Space** prompt (or a tap), and each has a haunting,
-a keepsake and a field note (designs: `shaded_woods_minigames.md` for 1–16, `shaded_woods_more_games.md`
-for 17 on). Each opens on a title screen with its controls, over the game itself, and starts when
+All forty-five are found at their places with a **Space** prompt (or a tap); a clearing's own game is
+offered once you've sat down there. Each has a haunting, a keepsake and a field note (designs:
+`shaded_woods_minigames.md` for 1–16, `shaded_woods_more_games.md` for 17 on). Each opens on a title screen with its controls, over the game itself, and starts when
 you click or press Space (playing again after a round skips it). Playtest them at `/prototype/arcade`.
 
 | # | Game | id | Where | When | Plays in | Together | Status |

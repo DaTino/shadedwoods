@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findGameAt } from './places.js'
+import { clearingGameAt, findGameAt } from './places.js'
 
 const sites = [
   { id: 'site_1', kind: 'lantern', x: 10, z: 10, clear: 4.5 },
@@ -9,7 +9,7 @@ const sites = [
   { id: 'site_4', kind: 'bench', x: 130, z: 10, clear: 4.5 },
 ]
 const summit = { x: 200, z: 200, r: 6 }
-const base = { here: null, chatOpen: false, atSummit: false, summit, sites, cairns: [{ place: 'cairn-3', x: 300, z: 300 }] }
+const base = { atSummit: false, summit, sites, cairns: [{ place: 'cairn-3', x: 300, z: 300 }] }
 const at = (x, z, yaw = 0) => ({ at: { x, z, yaw } })
 const NOON = 0.95
 const MIDNIGHT = 0.02
@@ -32,18 +32,16 @@ test('the woodpile opens at dusk; the nameless stones any time; the bench at dus
   assert.deepEqual((({ id, available, site }) => [id, available, site.id])(findGameAt({ ...base, ...at(130, 10), day: DUSK - 0.1 })), ['stillness', true, 'site_4'])
 })
 
-test('clearing games need you to be in the clearing, and some need the dark', () => {
-  const grove = { id: 'clearing_3' }
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: grove, chatOpen: true, day: NOON }).id, 'wisps')
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: grove, chatOpen: false, day: NOON }), null)
-  const deep = { id: 'clearing_5' }
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: deep, chatOpen: true, day: NOON }).available, false)
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: deep, chatOpen: true, day: MIDNIGHT }).available, true)
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: { id: 'clearing_9' }, chatOpen: true, day: NOON }), null)
-  assert.equal(findGameAt({ ...base, ...at(0, 0), here: { id: 'clearing_8' }, chatOpen: true, day: NOON }).available, false) // the lamps, at dusk
+test('each clearing has its own game for those sitting in it, and some need the dark', () => {
+  assert.equal(clearingGameAt('clearing_3', NOON).id, 'wisps')
+  assert.equal(clearingGameAt('clearing_5', NOON).available, false)
+  assert.equal(clearingGameAt('clearing_5', MIDNIGHT).available, true)
+  assert.equal(clearingGameAt('clearing_8', NOON).available, false) // the lamps, at dusk
+  assert.equal(clearingGameAt('clearing_9', NOON), null) // (Dimwater Reach has its pool to skip stones on)
+  assert.equal(clearingGameAt(null, NOON), null)
   // the Old Burn's vine and the Drowned Wood's fishing, at any hour
   for (const [id, game] of [['clearing_20', 'embervine'], ['clearing_11', 'fishing']]) {
-    const found = findGameAt({ ...base, ...at(0, 0), here: { id }, chatOpen: true, day: NOON })
+    const found = clearingGameAt(id, NOON)
     assert.deepEqual([found.id, found.available, found.place], [game, true, id])
   }
 })
