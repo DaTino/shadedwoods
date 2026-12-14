@@ -1,17 +1,23 @@
-"""Auth routes: login, logout, me."""
-from fastapi import APIRouter, Depends, HTTPException
+"""Auth routes: entry, signup, login, logout, me."""
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.db.session import get_db
-from app.schemas.auth import LoginRequest, TokenResponse
+from app.schemas.auth import EntryResponse, LoginRequest, SignupRequest, TokenResponse
 from app.schemas.session import SessionUser
+from app.services import attempts
 from app.services.auth_service import (
+    MIN_PASSWORD_LENGTH,
     authenticate_user,
     create_account,
     create_token_for_account,
     get_account_by_email,
+    invite_accepted,
+    normalize_email,
 )
 from app.core.security import decode_access_token
 from app.models.account import Account
@@ -40,19 +46,68 @@ async def get_current_account(
     return account
 
 
+def _address(request: Request) -> str:
+    """Where a visitor is calling from, as told by the host's proxy (if there is one)."""
+    told = request.headers.get(settings.client_ip_header, "") if settings.client_ip_header else ""
+    # a list grows as it passes through proxies: the last entry is the one our own proxy added
+    return told.split(",")[-1].strip() or (request.client.host if request.client else "unknown")
+
+
+async def _begin_attempt(email: str, address: str) -> None:
+    try:
+        await attempts.begin(email, address)
+    except attempts.TooManyAttempts as too_many:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many tries. Rest a few minutes, then try again.",
+            headers={"Retry-After": str(too_many.retry_after)},
+        )
+
+
+async def _new_account(db: AsyncSession, email: str, password: str) -> Account:
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(status_code=422, detail=f"Choose a password of at least {MIN_PASSWORD_LENGTH} characters.")
+    try:
+        return await create_account(db, email, password)
+    except IntegrityError:  # someone else took it this very moment
+        raise HTTPException(status_code=409, detail="There's already an account with that email. Sign in instead.")
+
+
+@router.get("/entry", response_model=EntryResponse)
+async def entry():
+    """How to get in: with an invite, or (in local dev) with any new email and password."""
+    return EntryResponse(invite_only=settings.invite_only)
+
+
+@router.post("/signup", response_model=TokenResponse, status_code=201)
+async def signup(body: SignupRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Create an account, with the invite code if one is needed."""
+    email, address = normalize_email(body.email), _address(request)
+    await _begin_attempt(email, address)
+    if not invite_accepted(body.invite):
+        raise HTTPException(status_code=403, detail="That invite code isn't right.")
+    if await get_account_by_email(db, email):
+        raise HTTPException(status_code=409, detail="There's already an account with that email. Sign in instead.")
+    account = await _new_account(db, email, body.password)
+    await db.commit()  # stored before the token goes out, so it works the moment it arrives
+    await attempts.succeeded(email, address)
+    return TokenResponse(access_token=create_token_for_account(account))
+
+
 @router.post("/login", response_model=TokenResponse)
-async def login(request: LoginRequest, db: AsyncSession = Depends(get_db)):
-    """Login with email/password. Creates account if new (MVP: no signup flow)."""
-    account = await authenticate_user(db, email=request.email, password=request.password)
+async def login(body: LoginRequest, request: Request, db: AsyncSession = Depends(get_db)):
+    """Login with email/password. Without invites (local dev), a new email creates its account."""
+    email, address = normalize_email(body.email), _address(request)
+    await _begin_attempt(email, address)
+    account = await authenticate_user(db, email=email, password=body.password)
     if account is None:
-        # MVP: auto-create account on first "login" with that email (treat as signup)
-        account = await get_account_by_email(db, request.email)
-        if account is None:
-            account = await create_account(db, request.email, request.password)
-        else:
+        # the same answer whether or not the email has an account
+        if settings.invite_only or await get_account_by_email(db, email):
             raise HTTPException(status_code=401, detail="Invalid email or password")
-    token = create_token_for_account(account)
-    return TokenResponse(access_token=token)
+        account = await _new_account(db, email, body.password)
+        await db.commit()
+    await attempts.succeeded(email, address)
+    return TokenResponse(access_token=create_token_for_account(account))
 
 
 @router.get("/me", response_model=SessionUser)

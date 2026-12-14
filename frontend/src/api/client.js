@@ -71,13 +71,27 @@ export async function checkSession() {
   }
 }
 
-export async function login(email, password) {
+/** How to get in: {invite_only}. If we can't tell, the gate just asks for an email and password. */
+export async function getEntry() {
+  try {
+    const res = await request('/auth/entry', { redirectOn401: false })
+    return res.ok ? await res.json() : { invite_only: false }
+  } catch {
+    return { invite_only: false }
+  }
+}
+
+export const login = (email, password) => enter('/auth/login', { email, password })
+export const signup = (email, password, invite) => enter('/auth/signup', { email, password, invite })
+
+/** Through the gate: sends the form, and keeps the token that comes back. */
+async function enter(path, body) {
   let res
   try {
-    res = await request('/auth/login', {
+    res = await request(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(body),
       redirectOn401: false,
     })
   } catch {
@@ -187,7 +201,9 @@ export default {
   clearToken,
   onUnauthorized,
   checkSession,
+  getEntry,
   login,
+  signup,
   logout,
   getMe,
   submitReport,

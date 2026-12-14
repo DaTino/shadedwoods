@@ -3,6 +3,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from app.services import woods_service, world_service
+from app.ws import gateway
 from app.ws.gateway import WS_CLOSE_UNAUTHORIZED
 from tests.helpers import join, presence_ids, recv, say
 
@@ -14,8 +15,9 @@ def set_capacity(monkeypatch, room_id: str, capacity: int) -> None:
 
 # ---- auth ----
 
-def test_ws_without_token_closes_unauthorized(client):
+def test_ws_that_does_not_sign_in_first_closes_unauthorized(client):
     with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "join"})
         assert ws.receive_json()["code"] == "unauthorized"
         with pytest.raises(WebSocketDisconnect) as exc:
             ws.receive_json()
@@ -23,11 +25,27 @@ def test_ws_without_token_closes_unauthorized(client):
 
 
 def test_ws_with_bad_token_closes_unauthorized(client):
-    with client.websocket_connect("/ws?token=not-a-jwt") as ws:
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "auth", "token": "not-a-jwt"})
         assert ws.receive_json()["code"] == "unauthorized"
         with pytest.raises(WebSocketDisconnect) as exc:
             ws.receive_json()
     assert exc.value.code == WS_CLOSE_UNAUTHORIZED
+
+
+def test_ws_ignores_a_token_in_the_address(client, login):
+    """Addresses end up in logs, so a token there is never enough."""
+    with client.websocket_connect(f"/ws?token={login('address@test.example')}") as ws:
+        ws.send_json({"type": "join"})
+        assert ws.receive_json()["code"] == "unauthorized"
+
+
+def test_ws_that_says_nothing_is_let_go(client, monkeypatch):
+    monkeypatch.setattr(gateway, "AUTH_TIMEOUT_SECONDS", 0.05)
+    with client.websocket_connect("/ws") as ws:
+        with pytest.raises(WebSocketDisconnect) as exc:
+            ws.receive_json()
+    assert exc.value.code == gateway.WS_CLOSE_TIMED_OUT
 
 
 # ---- join / presence ----

@@ -1,0 +1,9 @@
+# Only what the hosted image is built from (see Dockerfile)
+*
+!frontend
+!backend/app
+!backend/requirements.txt
+frontend/node_modules
+frontend/dist
+**/__pycache__
+**/.env*

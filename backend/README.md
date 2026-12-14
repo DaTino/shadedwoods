@@ -24,14 +24,21 @@ Tests need Postgres and Redis running (e.g. `docker compose up -d db redis` from
 uv run pytest
 ```
 
+## Accounts and invites
+
+With `INVITE_CODE` set, accounts are made only through `POST /api/v1/auth/signup` (`{email, password, invite}`), and `/login` gives the same answer whether or not an email has an account. Without it (local development), the first login with a new email creates the account. `GET /api/v1/auth/entry` tells the gate which it is. Tries are limited per email and per visitor address (`app/services/attempts.py`).
+
+`APP_ENV=production` (set by the root `Dockerfile`) makes the app refuse to start without a real `SECRET_KEY` and `INVITE_CODE`, and turns off `/docs`. `STATIC_DIR` is the built page to serve beside the API. See `docs/hosting.md`.
+
 ## WebSocket protocol
 
-Connect to `/ws?token=<JWT>`. An invalid or missing token gets an `error` (`code: "unauthorized"`) and close code **4401**; clients should send the user back to login rather than reconnect.
+Connect to `/ws`. The first message must be `auth` (the token goes there and not in the address, because addresses end up in logs). Anything else, or a bad token, gets an `error` (`code: "unauthorized"`) and close code **4401**; clients should send the user back to login rather than reconnect. A connection that says nothing for 10 seconds is closed with 4408.
 
 Client → server:
 
 | type      | fields       |
 |-----------|--------------|
+| `auth`    | `token` (first, once) |
 | `join`    | —            |
 | `move`    | `to_room_id` |
 | `say`     | `text`       |

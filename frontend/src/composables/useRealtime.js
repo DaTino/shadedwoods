@@ -245,13 +245,15 @@ function connect({ woods = false } = {}) {
   if (status.value !== 'reconnecting') status.value = 'connecting'
   startAging()
 
-  const socket = new WebSocket(`${wsBaseUrl()}/ws?token=${encodeURIComponent(token)}`)
+  const socket = new WebSocket(`${wsBaseUrl()}/ws`)
   ws = socket
 
   socket.onopen = () => {
     reconnectAttempts = 0
     status.value = 'open'
     whereKnown.value = false
+    // who we are goes in the first message, not the address: addresses end up in servers' logs
+    socket.send(JSON.stringify({ type: 'auth', token }))
     socket.send(JSON.stringify(woodsMode ? { type: 'join', woods: true, resume: resumeToken || undefined } : { type: 'join' }))
     resyncingBlocks = new Set(Object.keys(blocked.value))
     resyncingBlocks.forEach((shade_id) => socket.send(JSON.stringify({ type: 'block', shade_id })))

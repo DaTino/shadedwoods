@@ -1,0 +1,51 @@
+# The hosted version, run on your own machine: the same image a host would run, at
+# http://localhost:8080, with its own empty database. See docs/hosting.md.
+#
+#   docker compose -f docker-compose.hosted.yml --env-file hosted.env up --build
+name: shadedwoods-hosted
+
+services:
+  app:
+    build: .
+    environment:
+      SECRET_KEY: ${SECRET_KEY:?set it in hosted.env}
+      INVITE_CODE: ${INVITE_CODE:?set it in hosted.env}
+      DATABASE_URL: postgres://woods:woods@db:5432/woods
+      REDIS_URL: redis://redis:6379/0
+      CLIENT_IP_HEADER: ${CLIENT_IP_HEADER:-}
+    ports:
+      - "127.0.0.1:8080:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # neither is reachable from outside this compose network
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: woods
+      POSTGRES_PASSWORD: woods
+      POSTGRES_DB: woods
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U woods -d woods"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+  redis:
+    image: redis:7
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+
+volumes:
+  pgdata:

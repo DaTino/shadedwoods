@@ -5,6 +5,13 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 
 # ---- Client -> Server ----
+class WsAuth(BaseModel):
+    """The first message on every connection: who you are. Sent here, not in the address, because
+    servers and proxies write addresses to their logs."""
+    type: Literal["auth"] = "auth"
+    token: str = Field(min_length=1, max_length=4096)
+
+
 class WsJoin(BaseModel):
     type: Literal["join"] = "join"
     # The 2.5D woods client: gets a welcome (woods seed, resume token) and clearing occupancy.

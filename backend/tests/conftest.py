@@ -4,8 +4,8 @@ Override with TEST_DATABASE_URL / TEST_REDIS_URL. Requires Postgres + Redis runn
 (e.g. `docker compose up -d db redis`).
 """
 import asyncio
+import contextlib
 import os
-from urllib.parse import urlencode
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5432/shaded_woods_test"
@@ -14,6 +14,8 @@ TEST_REDIS_URL = os.environ.get("TEST_REDIS_URL", "redis://localhost:6379/15")
 # Must be set before the app (and its settings/engine) is imported; env vars beat .env.
 os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["REDIS_URL"] = TEST_REDIS_URL
+# ...and whatever this machine's .env says about invites, tests start without them.
+os.environ["INVITE_CODE"] = ""
 
 import asyncpg  # noqa: E402
 import pytest  # noqa: E402
@@ -113,8 +115,11 @@ def login(client):
 def connect(client, login):
     """connect(email) -> websocket context manager for a logged-in user."""
 
+    @contextlib.contextmanager
     def _connect(email: str):
-        return client.websocket_connect(f"/ws?{urlencode({'token': login(email)})}")
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json({"type": "auth", "token": login(email)})
+            yield ws
 
     return _connect
 

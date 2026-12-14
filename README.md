@@ -20,7 +20,7 @@ cd shadedwoods
 docker compose up --build
 ```
 
-No `backend/.env` file is required for the first run; Compose sets `DATABASE_URL`, `REDIS_URL`, and a dev `SECRET_KEY`. For production, copy `backend/.env.example` to `backend/.env`, set a strong `SECRET_KEY`, and add `env_file: [./backend/.env]` to the backend service in `docker-compose.yml` (or use secrets).
+No `backend/.env` file is required for the first run; Compose sets `DATABASE_URL`, `REDIS_URL`, and a dev `SECRET_KEY`. That setup is for development only; to put the woods on the internet, see [docs/hosting.md](docs/hosting.md).
 
 Services:
 

@@ -7,6 +7,7 @@ from app.models.base import Base
 async_engine = create_async_engine(
     settings.database_url,
     echo=settings.debug,
+    pool_pre_ping=True,  # a hosted database may have restarted since we last asked
 )
 
 AsyncSessionLocal = async_sessionmaker(
