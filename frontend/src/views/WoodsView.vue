@@ -3,6 +3,8 @@
     v-if="ready"
     :seed="ready.seed"
     :spawn="ready.spawn"
+    :landing="ready.landing"
+    :remember="ready.remember"
     :make-company="makeCompany"
     :my-name="me?.name || ''"
     :notice="shownNotice"
@@ -41,16 +43,20 @@ import { useRealtime } from '../composables/useRealtime'
 import TwilightWoods from '../woods/TwilightWoods.vue'
 import { createLiveCompany } from '../woods/company.js'
 
-const { logout } = useAuth()
+const { logout, session, checkSession } = useAuth()
+if (!session.value) checkSession() // (after a reload: who you are, so your map is your own)
 const rt = useRealtime()
-const { room, me, blocked, status, notice, woodsSeed, whereKnown, sendBlock, sendUnblock, reportShade, connect, disconnect } = rt
+const { room, me, blocked, status, notice, woodsSeed, whereKnown, myBoat, sendBlock, sendUnblock, reportShade, connect, disconnect } = rt
 
-// The woods are grown once the server has said which woods (today's seed) and where you are.
-const ready = ref(null) // {seed, spawn}
+// The woods are grown once the server has said which woods (today's seed) and where you are: on the
+// shore by your boat (or, rarely, back in a clearing).
+const ready = ref(null) // {seed, spawn, landing, remember}
 watch(
-  [woodsSeed, whereKnown],
-  ([seed, known]) => {
-    if (!ready.value && seed && known) ready.value = { seed, spawn: room.value?.room_id ?? null }
+  [woodsSeed, whereKnown, session],
+  ([seed, known, account]) => {
+    if (!ready.value && seed && known && account?.id) {
+      ready.value = { seed, spawn: room.value?.room_id ?? null, landing: myBoat.value?.bearing ?? null, remember: `account-${account.id}` }
+    }
   },
   { immediate: true },
 )

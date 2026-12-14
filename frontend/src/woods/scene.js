@@ -2,6 +2,7 @@
 import * as THREE from 'three'
 import { makeRng } from './map/rng.js'
 import { themeOf } from './clearings.js'
+import { largestGapAngle } from './layout.js'
 import { paintGround } from './ground.js'
 import { PALETTE, rgb01 } from './palette.js'
 import {
@@ -11,6 +12,7 @@ import {
   FIREFLY_FRAG,
   FIREFLY_VERT,
   GROUND_FRAG,
+  LAKE_VERT,
   MIST_FRAG,
   PARTICLE_FRAG,
   PARTICLE_VERT,
@@ -18,6 +20,7 @@ import {
   WATER_FRAG,
   WORLD_VERT,
 } from './shading.js'
+import { LAKE_LEVEL } from './shore.js'
 import { createSkyView } from './sky/render.js'
 
 const color = (hex) => new THREE.Color(...rgb01(hex))
@@ -60,7 +63,7 @@ export class BillboardBatch {
   }
 
   /** width in world units; height follows the sprite's pixel aspect. */
-  add(sprite, x, y, z, width, { shade = 1, tint = null, opacity = 1 } = {}) {
+  add(sprite, x, y, z, width, { shade = 1, tint = null, opacity = 1, flip = false } = {}) {
     if (this.count >= this.capacity) return
     const cell = this.cells[sprite]
     if (!cell) return
@@ -68,7 +71,7 @@ export class BillboardBatch {
     const height = (width * cell.h) / cell.w
     this.attrs.iPos.array.set([x, y, z], i * 3)
     this.attrs.iSize.array.set([width, height], i * 2)
-    this.attrs.iUv.array.set([cell.u0, cell.v0, cell.u1, cell.v1], i * 4)
+    this.attrs.iUv.array.set(flip ? [cell.u1, cell.v0, cell.u0, cell.v1] : [cell.u0, cell.v0, cell.u1, cell.v1], i * 4)
     const [r, g, b] = tint || [shade, shade, shade]
     this.attrs.iTint.array.set([r, g, b, opacity], i * 4)
   }
@@ -102,7 +105,7 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
   }
 
   // the land
-  const groundTex = pixelTexture(paintGround(woods, padding, { hill: terrain.hill, ponds: layout.ponds }), { mipmaps: true })
+  const groundTex = pixelTexture(paintGround(woods, padding, { hill: terrain.hill, ponds: layout.ponds, sites: layout.sites, shore: layout.shore, hearths: layout.hearths }), { mipmaps: true })
   disposables.push(groundTex)
   const segments = Math.round(span / 2)
   const groundGeo = new THREE.PlaneGeometry(span, span, segments, segments).rotateX(-Math.PI / 2).translate(woods.size / 2, 0, woods.size / 2)
@@ -118,12 +121,23 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
     scene.add(new THREE.Mesh(new THREE.CircleGeometry(p.r + 0.3, 20).rotateX(-Math.PI / 2).translate(p.x, terrain.pondLevel(p), p.z), waterMat))
   }
 
+  // the lake, out to the horizon, rising and falling a little on the beaches
+  const lakeMat = material(
+    WATER_FRAG,
+    { uWater: { value: color(PALETTE.lake) }, uWaterHi: { value: color(PALETTE.waterHi) } },
+    { vertexShader: LAKE_VERT },
+  )
+  const lake = new THREE.Mesh(new THREE.CircleGeometry(1600, 48).rotateX(-Math.PI / 2).translate(woods.size / 2, LAKE_LEVEL, woods.size / 2), lakeMat)
+  lake.frustumCulled = false
+  scene.add(lake)
+
   // bridges (decked at the height of their banks) and stepping stones
   const solidMats = new Map()
   const solidMat = (hex) => {
     if (!solidMats.has(hex)) solidMats.set(hex, material(SOLID_FRAG, { uColor: { value: color(hex) } }))
     return solidMats.get(hex)
   }
+  const crossings = [] // [{bridge, group}]: the stepping stones game moves these stones
   for (const b of woods.bridges) {
     const ends = [-1, 1].map((s) => H(b.x + Math.cos(b.angle) * s * (b.span / 2 + 0.6), b.z + Math.sin(b.angle) * s * (b.span / 2 + 0.6)))
     const nearest = woods.stream.points.reduce((best, p, i) => (Math.hypot(p[0] - b.x, p[1] - b.z) < best.d ? { d: Math.hypot(p[0] - b.x, p[1] - b.z), i } : best), { d: Infinity, i: 0 })
@@ -151,6 +165,7 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
       }
     }
     scene.add(group)
+    crossings.push({ bridge: b, group })
   }
 
   // sprites: one static batch for the whole forest, standing on the land
@@ -158,7 +173,8 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
   disposables.push(atlasTex)
   const boardMat = material(BILLBOARD_FRAG, { uAtlas: { value: atlasTex } }, { vertexShader: BILLBOARD_VERT, side: THREE.DoubleSide })
   const soft = (b) => b.sprite === 'mist' || b.sprite === 'veil'
-  const place = (batch, b) => batch.add(b.sprite, b.x, H(b.x, b.z) + (b.y ?? 0), b.z, b.w, { shade: b.shade ?? 1, opacity: b.opacity ?? 1 })
+  const base = (b) => (b.wet ? LAKE_LEVEL - 0.35 : H(b.x, b.z) + (b.y ?? 0))
+  const place = (batch, b) => batch.add(b.sprite, b.x, base(b), b.z, b.w, { shade: b.shade ?? 1, opacity: b.opacity ?? 1 })
   const statics = new BillboardBatch(layout.boards.length, boardMat, atlas.cells)
   layout.boards.filter((b) => !soft(b)).forEach((b) => place(statics, b))
   statics.commit()
@@ -194,12 +210,19 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
   scene.add(fireflies)
 
   // each clearing's own drifting lights, sparks or leaves
-  const MOTION = { fireflies: 0, wisps: 0, motes: 1, sparks: 1, leaves: 2 }
+  // drift, rise or fall; whether they shine; whether they come off the hearth; how big
+  const MOTION = { fireflies: 0, wisps: 0, silk: 0, sand: 0, motes: 1, sparks: 1, embers: 1, smoke: 1, ash: 1, spray: 1, leaves: 2, needles: 2 }
+  const UNLIT = new Set(['leaves', 'needles', 'smoke', 'ash', 'sand'])
+  const FROM_HEARTH = new Set(['sparks', 'embers', 'smoke', 'ash'])
+  const SIZE = { wisps: 3, smoke: 3 }
   for (const c of woods.clearings) {
     const theme = themeOf(c.id)
     const hearth = layout.hearths.find((h) => h.clearing === c.id) || c
+    const away = largestGapAngle(c)
     for (const p of theme.particles || []) {
-      const at = p.kind === 'sparks' ? hearth : c
+      // near: out toward the side away from the paths (the falls, the cave mouth, the stone)
+      const out = p.near ? { x: c.x + Math.cos(away) * c.r * p.near, z: c.z + Math.sin(away) * c.r * p.near } : c
+      const at = FROM_HEARTH.has(p.kind) ? hearth : out
       const seeds = []
       for (let i = 0; i < p.count; i += 1) seeds.push(rng.next(), rng.next(), rng.next())
       const geo = new THREE.BufferGeometry()
@@ -214,9 +237,40 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
             uRadius: { value: Math.max(0.6, c.r * p.spread) },
             uHeight: { value: new THREE.Vector2(...p.height) },
             uMotion: { value: MOTION[p.kind] ?? 0 },
-            uSize: { value: p.kind === 'leaves' ? 2 : p.kind === 'wisps' ? 3 : 2 },
+            uSize: { value: SIZE[p.kind] ?? 2 },
             uColor: { value: color(p.color) },
-            uGlow: { value: p.kind === 'leaves' ? 0 : 1 },
+            uGlow: { value: UNLIT.has(p.kind) ? 0 : 1 },
+            uBlink: { value: p.kind === 'fireflies' ? 1 : 0 },
+          },
+          { vertexShader: PARTICLE_VERT },
+        ),
+      )
+      points.frustumCulled = false
+      scene.add(points)
+    }
+  }
+
+  // the minor places' own lights: moths, fireflies, a wisp over the graves
+  const SITE_MOTION = { fireflies: 0, wisps: 0, moths: 0, motes: 1 }
+  for (const site of layout.sites || []) {
+    for (const p of site.particles || []) {
+      const seeds = []
+      for (let i = 0; i < p.count; i += 1) seeds.push(rng.next(), rng.next(), rng.next())
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(new Array(p.count * 3).fill(0), 3))
+      geo.setAttribute('aSeed', new THREE.Float32BufferAttribute(seeds, 3))
+      const points = new THREE.Points(
+        geo,
+        material(
+          PARTICLE_FRAG,
+          {
+            uCenter: { value: new THREE.Vector3(site.x, H(site.x, site.z), site.z) },
+            uRadius: { value: p.radius },
+            uHeight: { value: new THREE.Vector2(...p.height) },
+            uMotion: { value: SITE_MOTION[p.kind] ?? 0 },
+            uSize: { value: p.kind === 'wisps' ? 3 : 2 },
+            uColor: { value: color(p.color) },
+            uGlow: { value: 1 },
             uBlink: { value: p.kind === 'fireflies' ? 1 : 0 },
           },
           { vertexShader: PARTICLE_VERT },
@@ -235,6 +289,7 @@ export function createWorld({ woods, layout, terrain, atlas, treelineCanvas, pad
     scene,
     sky,
     dynamic,
+    crossings,
     dispose() {
       sky.dispose()
       scene.traverse((o) => o.geometry?.dispose())

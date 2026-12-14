@@ -1,4 +1,4 @@
-"""WebSocket endpoint: connect with token, create ephemeral shade, run message loop."""
+"""WebSocket endpoint: authenticate, create ephemeral shade, run message loop."""
 import asyncio
 import contextlib
 import json
@@ -6,7 +6,7 @@ import logging
 import uuid
 
 import anyio
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 from sqlalchemy import select
 
@@ -17,8 +17,10 @@ from app.schemas.ws import (
     CLIENT_MESSAGE_TYPES,
     ClientMessage,
     WsArrive,
+    WsAuth,
     WsBlock,
     WsDepart,
+    WsGame,
     WsJoin,
     WsMove,
     WsSay,
@@ -27,6 +29,7 @@ from app.schemas.ws import (
 )
 from app.services import moderation_service, presence_service, woods_service
 from app.services.persona_service import generate_shade_name
+from app.ws import games
 from app.ws.handlers import (
     handle_arrive,
     handle_block,
@@ -44,6 +47,9 @@ ws_router = APIRouter()
 
 # Close code the client treats as "session is invalid; go back to login, don't reconnect".
 WS_CLOSE_UNAUTHORIZED = 4401
+# How long a new connection has to say who it is.
+AUTH_TIMEOUT_SECONDS = 10
+WS_CLOSE_TIMED_OUT = 4408
 KEEPALIVE_INTERVAL_SECONDS = presence_service.PRESENCE_TTL_SECONDS / 3
 
 
@@ -60,6 +66,26 @@ async def _get_account_from_token(token: str) -> Account | None:
         return result.scalar_one_or_none()
 
 
+async def _authenticate(websocket: WebSocket) -> Account | None:
+    """The account behind the connection's first message, or None (having closed the connection)."""
+    try:
+        async with asyncio.timeout(AUTH_TIMEOUT_SECONDS):
+            raw = await websocket.receive_text()
+    except TimeoutError:
+        await websocket.close(code=WS_CLOSE_TIMED_OUT)
+        return None
+    except WebSocketDisconnect:
+        return None
+    try:
+        account = await _get_account_from_token(WsAuth.model_validate_json(raw).token)
+    except ValidationError:
+        account = None
+    if account is None:
+        await websocket.send_json(error("Sign in first", code="unauthorized"))
+        await websocket.close(code=WS_CLOSE_UNAUTHORIZED)
+    return account
+
+
 async def _keep_presence_alive(shade_id: str) -> None:
     """Refresh this shade's presence (and server-only account binding) TTL while the socket is open."""
     while True:
@@ -72,16 +98,11 @@ async def _keep_presence_alive(shade_id: str) -> None:
 
 
 @ws_router.websocket("/ws")
-async def websocket_endpoint(
-    websocket: WebSocket,
-    token: str | None = Query(None),
-):
-    """Accept WebSocket; require token in query (?token=JWT). Create shade, then message loop."""
+async def websocket_endpoint(websocket: WebSocket):
+    """Accept WebSocket; its first message must be auth. Create shade, then message loop."""
     await websocket.accept()
-    account = await _get_account_from_token(token) if token else None
-    if not account:
-        await websocket.send_json(error("Missing token" if not token else "Invalid token", code="unauthorized"))
-        await websocket.close(code=WS_CLOSE_UNAUTHORIZED)
+    account = await _authenticate(websocket)
+    if account is None:
         return
 
     # Ephemeral persona for this session only; never stored durably or shown with the account.
@@ -126,6 +147,8 @@ async def websocket_endpoint(
                     await handle_depart(connection_id, websocket)
                 elif isinstance(msg, WsArrive):
                     await handle_arrive(connection_id, msg.room_id, websocket)
+                elif isinstance(msg, WsGame):
+                    await games.handle(connection_id, msg.game, msg.action, msg.angle, websocket)
                 elif isinstance(msg, WsMove):
                     await handle_move(connection_id, msg.to_room_id, websocket)
                 elif isinstance(msg, WsSay):

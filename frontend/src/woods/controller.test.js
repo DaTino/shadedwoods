@@ -5,6 +5,7 @@ import { generateWoods } from './map/generator.js'
 import { cumulative, pointAt } from './map/geometry.js'
 import { createController, PLAYER_RADIUS } from './controller.js'
 import { layoutWoods } from './layout.js'
+import { CLEARING_POOL } from './map/rooms.js'
 
 const woods = generateWoods('2026-10-20')
 const decor = generateDecor(woods)
@@ -23,6 +24,29 @@ describe('layout', () => {
     for (const c of woods.clearings) {
       const blocked = layout.solids.filter((s) => Math.hypot(s.x - c.x, s.z - c.z) < c.r * 0.5 && !(s.x === c.x && s.z === c.z))
       assert.ok(blocked.length <= 2, `${c.id} is crowded with ${blocked.length} solids`)
+    }
+  })
+
+  it('stages every clearing in the pool, keeping each one walkable and its props off the paths', () => {
+    // three days' worth of nine that between them cover all twenty-two
+    for (const [k, rooms] of [CLEARING_POOL.slice(0, 9), CLEARING_POOL.slice(9, 18), CLEARING_POOL.slice(13, 22)].entries()) {
+      const w = generateWoods(`pool-${k}`, { rooms })
+      const l = layoutWoods(w, generateDecor(w))
+      assert.equal(l.hearths.length, 9)
+      for (const c of w.clearings) {
+        const blocked = l.solids.filter((s) => Math.hypot(s.x - c.x, s.z - c.z) < c.r * 0.5 && !(s.x === c.x && s.z === c.z))
+        assert.ok(blocked.length <= 2, `${c.id} is crowded with ${blocked.length} solids`)
+      }
+      for (const s of l.solids) {
+        for (const e of w.edges) {
+          const cum = cumulative(e.points)
+          for (let d = 0; d < cum[cum.length - 1]; d += 1.5) {
+            const p = pointAt(e.points, cum, d)
+            const isHearth = l.hearths.some((h) => h.x === s.x && h.z === s.z)
+            if (Math.hypot(p.x - s.x, p.z - s.z) < s.r * 0.5 && !isHearth) assert.fail(`pool-${k}: solid at ${s.x.toFixed(1)},${s.z.toFixed(1)} sits on ${e.id}`)
+          }
+        }
+      }
     }
   })
 

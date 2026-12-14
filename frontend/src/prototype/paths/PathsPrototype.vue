@@ -217,7 +217,7 @@ function build() {
     woods,
     net,
     renderer,
-    walker: createWalker(net, 'clearing_1'),
+    walker: createWalker(net, woods.clearings[0].id),
     wisps: createWispSim(net, seed.value),
     streamCum: cumulative(woods.stream.points),
     ...loadMemory(seed.value, woods),
@@ -230,8 +230,8 @@ function build() {
   stats.value = woods.stats
   log.value = []
   found.value = world.discovered.size
-  discover('clearing_1', true)
-  openClearing('clearing_1')
+  discover(world.woods.clearings[0].id, true)
+  openClearing(world.woods.clearings[0].id)
 }
 
 function regenerate(next) {
@@ -257,7 +257,7 @@ function forgetWalk() {
   world.renderer.forget()
   world.lastReveal = null
   found.value = 0
-  discover(world.walker.state.inside || 'clearing_1', true)
+  discover(world.walker.state.inside || world.woods.clearings[0].id, true)
 }
 
 function showToast(text) {

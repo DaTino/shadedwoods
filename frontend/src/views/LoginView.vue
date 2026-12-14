@@ -26,14 +26,23 @@
           type="password"
           placeholder="Password"
           required
-          autocomplete="current-password"
+          :minlength="joining ? 8 : undefined"
+          :autocomplete="joining ? 'new-password' : 'current-password'"
         />
+        <template v-if="joining">
+          <label class="visually-hidden" for="gate-invite">Invite code</label>
+          <input id="gate-invite" v-model="invite" type="text" placeholder="Invite code" required autocomplete="off" autocapitalize="none" spellcheck="false" />
+        </template>
         <button type="submit" :disabled="loading">{{ loading ? 'Entering…' : 'Enter the woods' }}</button>
         <p v-if="error" class="gate__error" role="alert">{{ error }}</p>
       </form>
 
       <p class="gate__hint">
-        First time? Any email and password creates an account.<br />
+        <template v-if="inviteOnly">
+          <button type="button" class="gate__switch" @click="switchSides">{{ joining ? 'Been here before? Sign in' : 'First time? Come in with an invite' }}</button>
+        </template>
+        <template v-else>First time? Any email and password (8 characters or more) creates an account.</template>
+        <br />
         Inside, you're a passing shade with a name that lasts one visit. Your email is never shown.
       </p>
     </main>
@@ -41,22 +50,36 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
+import apiClient from '../api/client'
 import { useAuth } from '../composables/useAuth'
 import { roomImage } from '../utils/rooms'
 
-const { login } = useAuth()
+const { login, signup } = useAuth()
 const email = ref('')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
+const invite = ref('')
+const inviteOnly = ref(false) // new accounts need an invite code here
+const joining = ref(false) // making an account, rather than signing in
 const backdrop = `url(${roomImage('clearing_3')})`
+
+onMounted(async () => {
+  inviteOnly.value = (await apiClient.getEntry()).invite_only
+})
+
+function switchSides() {
+  joining.value = !joining.value
+  error.value = ''
+}
 
 async function onSubmit() {
   error.value = ''
   loading.value = true
   try {
-    await login({ email: email.value, password: password.value })
+    const who = { email: email.value, password: password.value }
+    await (joining.value ? signup({ ...who, invite: invite.value }) : login(who))
   } catch (e) {
     error.value = e.message || 'Login failed'
   } finally {
@@ -184,6 +207,20 @@ h1 {
   margin: 0.2rem 0 0;
   color: #f0b8a0;
   font-size: 0.9rem;
+}
+
+.gate__switch {
+  padding: 0.2rem 0;
+  border: 0;
+  background: none;
+  color: var(--ink-dim);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.gate__switch:hover {
+  color: var(--ink);
 }
 
 .gate__hint {

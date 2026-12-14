@@ -19,6 +19,8 @@ const woodsSeed = ref(null) // today's woods, from the first welcome (kept for t
 const whereKnown = ref(false) // the server has said where we are (a clearing, or on the paths)
 const occupancy = ref({}) // clearing id -> how many shades are there (batched by the server)
 const refusal = ref(null) // { seq, code, room_id, retry_after }: the server turned an arrival away
+const myBoat = ref(null) // { id, bearing }: where we landed on the shore
+const boats = ref([]) // [{ id, bearing }]: every boat on the shore, ours included
 
 const canMove = computed(
   () => status.value === 'open' && !!room.value && !moving.value && !coolingDown.value && !transitionState.value,
@@ -54,6 +56,7 @@ let woodsMode = false
 let resumeToken = null // lets a dropped connection pick up where its shade was
 let refusalSeq = 0
 const REFUSAL_CODES = new Set(['too_soon', 'clearing_full', 'not_travelling', 'arrive_blocked'])
+const gameListeners = new Set() // games played together in a clearing (Runebreak): state from the server
 
 function normalizeSnapshot(data) {
   return {
@@ -146,6 +149,11 @@ function handleServerMessage(data) {
       if (!woodsSeed.value) woodsSeed.value = data.woods_seed
       resumeToken = data.resume_token
       occupancy.value = data.occupancy || {}
+      myBoat.value = data.my_boat || null
+      boats.value = data.boats || []
+      break
+    case 'boats':
+      boats.value = data.boats || []
       break
     case 'departed':
       // On the paths: in no clearing, so no one to see or hear.
@@ -156,6 +164,9 @@ function handleServerMessage(data) {
       break
     case 'occupancy':
       occupancy.value = data.rooms || {}
+      break
+    case 'game_state':
+      gameListeners.forEach((fn) => fn(data))
       break
     case 'presence_update':
       // Updates for the room we're walking into are folded into the pending snapshot.
@@ -234,13 +245,15 @@ function connect({ woods = false } = {}) {
   if (status.value !== 'reconnecting') status.value = 'connecting'
   startAging()
 
-  const socket = new WebSocket(`${wsBaseUrl()}/ws?token=${encodeURIComponent(token)}`)
+  const socket = new WebSocket(`${wsBaseUrl()}/ws`)
   ws = socket
 
   socket.onopen = () => {
     reconnectAttempts = 0
     status.value = 'open'
     whereKnown.value = false
+    // who we are goes in the first message, not the address: addresses end up in servers' logs
+    socket.send(JSON.stringify({ type: 'auth', token }))
     socket.send(JSON.stringify(woodsMode ? { type: 'join', woods: true, resume: resumeToken || undefined } : { type: 'join' }))
     resyncingBlocks = new Set(Object.keys(blocked.value))
     resyncingBlocks.forEach((shade_id) => socket.send(JSON.stringify({ type: 'block', shade_id })))
@@ -302,6 +315,8 @@ function disconnect() {
   whereKnown.value = false
   occupancy.value = {}
   refusal.value = null
+  myBoat.value = null
+  boats.value = []
   woodsMode = false
   resumeToken = null
 }
@@ -331,6 +346,17 @@ function sendDepart() {
 /** Walked into a clearing's glade (woods). Returns false if not connected. */
 function sendArrive(room_id) {
   return send({ type: 'arrive', room_id })
+}
+
+/** A game played together in the clearing: open it, close it, or move your lantern (angle). */
+function sendGame(game, action, angle) {
+  return send({ type: 'game', game, action, ...(angle != null ? { angle } : {}) })
+}
+
+/** Listen for a game's state; returns a function that stops listening. */
+function onGameState(fn) {
+  gameListeners.add(fn)
+  return () => gameListeners.delete(fn)
 }
 
 /** Say something in the current room. Returns false if not connected. */
@@ -382,6 +408,10 @@ export function useRealtime() {
     whereKnown,
     occupancy,
     refusal,
+    myBoat,
+    boats,
+    sendGame,
+    onGameState,
     sendDepart,
     sendArrive,
     sendBlock,

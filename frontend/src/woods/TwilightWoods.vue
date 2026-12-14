@@ -2,12 +2,25 @@
   <div class="tw">
     <canvas ref="glCanvas" class="tw__gl" @pointerdown="onPointerDown" />
     <div ref="labelsEl" class="tw__labels" aria-hidden="true" />
+    <!-- Join the Stars draws on the sky through this, at the woods' own pixel size -->
+    <canvas
+      v-show="woodsGame === 'stars'"
+      ref="overlayEl"
+      class="tw__overlay"
+      :width="overlay.w"
+      :height="overlay.h"
+      :style="{ width: `${overlay.w * overlay.scale}px`, height: `${overlay.h * overlay.scale}px` }"
+      @pointerdown="onOverlayPointer($event, true)"
+      @pointermove="onOverlayPointer($event, null)"
+      @pointerup="onOverlayPointer($event, false)"
+      @pointercancel="onOverlayPointer($event, false)"
+    />
     <div v-if="flash" :key="flash.id" class="tw__flash" :style="{ '--flash': flash.color }" aria-hidden="true" />
 
     <p v-if="failed" class="tw__failed">{{ failed }}</p>
 
     <Transition name="title">
-      <div v-if="banner" :key="banner.id" class="tw__title" :class="{ 'tw__title--small': !banner.subtitle }" role="status">
+      <div v-if="banner" :key="banner.id" class="tw__title" :class="{ 'tw__title--small': !banner.subtitle || banner.minor, 'tw__title--minor': banner.minor }" role="status">
         <span class="tw__title-name">{{ banner.title }}</span>
         <span v-if="banner.subtitle" class="tw__title-sub">{{ banner.subtitle }}</span>
       </div>
@@ -29,46 +42,34 @@
       <div class="tw__hud-buttons">
         <button type="button" :aria-pressed="mapOpen" @click="toggleMap">Map <kbd>Tab</kbd></button>
         <button type="button" :aria-pressed="toolsOpen" @click="toolsOpen = !toolsOpen">Tools</button>
+        <button type="button" :aria-pressed="journalOpen" @click="journalOpen = !journalOpen">Journal <kbd>J</kbd></button>
         <slot name="hud" />
       </div>
     </header>
 
     <canvas v-show="mapOpen" ref="mapCanvas" class="tw__map" @pointerdown.stop="toggleMap" />
 
-    <Transition name="chat">
-      <section v-if="here && !mapOpen" class="tw__chat" aria-label="Clearing chat">
-        <div ref="logEl" class="tw__log" role="log" aria-live="polite">
-          <p v-if="!visibleLog.length" class="tw__quiet">{{ chatState.open ? quietLine : chatState.note }}</p>
-          <p v-for="m in visibleLog" :key="m.id" class="tw__line" :style="{ opacity: m.opacity }">
-            <button
-              v-if="m.shadeId && !m.mine"
-              type="button"
-              class="tw__who tw__who--button"
-              :style="{ color: m.color }"
-              :title="`${m.name}: block or report`"
-              @click="selectShade(m.shadeId, m.name, $event.currentTarget)"
-            >
-              {{ m.name }}
-            </button>
-            <span v-else class="tw__who" :style="{ color: m.color }">{{ m.name }}</span>
-            <span>{{ m.text }}</span>
-          </p>
-          <p v-if="visibleLog.length && !chatState.open" class="tw__quiet">{{ chatState.note }}</p>
-        </div>
-        <form class="tw__say" @submit.prevent="say">
-          <input
-            ref="inputEl"
-            v-model="draft"
-            maxlength="300"
-            :placeholder="chatState.open ? `Say something ${gatherWord}…  (Enter)` : '…'"
-            :disabled="!chatState.open"
-            aria-label="Message"
-            autocomplete="off"
-            @keydown.esc="inputEl?.blur()"
-          />
-          <button type="submit" :disabled="!chatState.open || !draft.trim()">Say</button>
-        </form>
-      </section>
+    <CompassRose v-show="!mapOpen" ref="compass" class="tw__compass" />
+
+    <!-- sitting in a clearing: who's here, the talk, and the clearing's game -->
+    <Transition name="panel">
+      <ClearingPanel
+        v-if="seated && here && !mapOpen && !cabinet"
+        ref="panel"
+        v-model:draft="draft"
+        :name="here.name"
+        :line="themeOf(here.id).subtitle"
+        :people="people"
+        :lines="visibleLog"
+        :open="chatState.open"
+        :note="chatState.note"
+        :quiet="`Say something ${gatherWord}, or just stay a while.`"
+        :game="clearingGame"
+        @say="say"
+        @play="openGame(clearingGame)"
+        @stand="stand"
+        @select-shade="(who, el) => selectShade(who.shadeId, who.name, el)"
+      />
     </Transition>
 
     <aside v-if="toolsOpen" class="tw__tools" aria-label="Tools">
@@ -104,6 +105,11 @@
         How far you can see
         <input v-model.number="visibility" type="range" min="0.6" max="1.6" step="0.05" />
       </label>
+      <label>
+        Sound
+        <input v-model.number="volume" type="range" min="0" max="1" step="0.05" :disabled="muted" />
+      </label>
+      <label class="tw__check"><input v-model="muted" type="checkbox" /> Quiet</label>
       <template v-if="demo">
         <form class="tw__row" @submit.prevent="emit('regrow', seedInput.trim() || todaySeed())">
           <input v-model="seedInput" aria-label="Seed" spellcheck="false" />
@@ -119,10 +125,53 @@
       <p v-else class="tw__muted">Today's woods: {{ seed }}. They regrow at midnight.</p>
     </aside>
 
-    <p v-if="!here && !mapOpen" class="tw__hint">
-      <span class="tw__wide">W/S walk · A/D turn · Q/E sidestep · Shift run · drag or R/F to look up and down · Tab map</span>
+    <p v-if="!here && !mapOpen && !gamePrompt && !skipHud.active && !woodsGame" class="tw__hint">
+      <span class="tw__wide">W/S walk · A/D turn · Q/E sidestep · Shift run · drag or R/F to look up and down · Tab map · J journal</span>
       <span class="tw__narrow">Left side: drag to walk · right side: drag to look</span>
     </p>
+
+    <!-- on your feet: what's being said here, and what you can do, one above the other -->
+    <div v-if="!seated && !mapOpen && !cabinet && !skipHud.active && !woodsGame && !woodsIntro" class="tw__foot">
+      <Transition name="fade">
+        <div v-if="here && (lastSaid.length || !chatState.open)" class="tw__strip" role="log" aria-live="polite" aria-label="Talk in this clearing">
+          <p v-for="m in lastSaid" :key="m.id" :style="{ opacity: m.opacity }">
+            <span class="tw__who" :style="{ color: m.color }">{{ m.name }}</span><span>{{ m.text }}</span>
+          </p>
+          <p v-if="!chatState.open" class="tw__quiet">{{ chatState.note }}</p>
+        </div>
+      </Transition>
+      <button v-if="gamePrompt" type="button" class="tw__play" :class="{ 'tw__play--off': !gamePrompt.available }" :disabled="!gamePrompt.available" @click="openGame(gamePrompt)">
+        <template v-if="gamePrompt.available"><kbd>Space</kbd> {{ gamePrompt.label }}</template>
+        <template v-else>{{ gamePrompt.note }}</template>
+      </button>
+      <button v-if="here && chatState.open" type="button" class="tw__play" @click="sit()">
+        <kbd>{{ gamePrompt?.available ? 'Enter' : 'Space' }}</kbd> Sit {{ gatherWord }}
+      </button>
+    </div>
+    <SkippingHud v-if="skipHud.active" :hud="skipHud.state" :note="SKIPPING.fieldNote" />
+    <GameIntro v-if="woodsIntro" woods :title="woodsIntro.title" :help="woodsIntro.help" @start="beginWoods" />
+    <WoodsGameHud
+      v-if="woodsGame && woodsHud"
+      :title="WOODS_META[woodsGame].title"
+      :lines="woodsLines"
+      :meter="woodsMeter"
+      :end="woodsHud.end"
+      :help="WOODS_META[woodsGame].help"
+      :note="WOODS_META[woodsGame].fieldNote"
+    />
+    <Cabinet
+      v-if="cabinet"
+      :key="cabinet.key"
+      :game="cabinet.game"
+      :place="cabinet.place"
+      :day="day"
+      :bests="bests"
+      :traces="traces"
+      :storage="journalStorage"
+      :extra="cabinet.extra"
+      @close="closeGame"
+    />
+    <Journal v-if="journalOpen" :games="JOURNAL_GAMES" :day="day" :storage="journalStorage" @close="journalOpen = false" />
   </div>
 </template>
 
@@ -130,21 +179,49 @@
 import * as THREE from 'three'
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useNow } from '../composables/useNow'
-import { DECOR_PADDING, generateDecor } from './map/decor.js'
+import { generateDecor } from './map/decor.js'
 import { generateWoods } from './map/generator.js'
+import { makeRng } from './map/rng.js'
 import { buildNetwork } from './map/network.js'
-import { createRenderer as createMapRenderer } from './map/renderer.js'
 import { LANDMARK_LABELS } from './map/rooms.js'
 import { themeOf } from './clearings.js'
 import { createController, EYE_HEIGHT } from './controller.js'
 import { layoutWoods, SUMMIT_NAME } from './layout.js'
+import { createParchmentMap } from './parchment.js'
+import { placeSites } from './sites.js'
+import { createShore, ISLAND_PADDING, landingAt, runStreamToLake } from './shore.js'
 import { rgb01 } from './palette.js'
-import { createUniforms, POST_FRAG, POST_VERT } from './shading.js'
+import { createUniforms, MAX_LIGHTS, POST_FRAG, POST_VERT } from './shading.js'
 import { createWorld } from './scene.js'
 import { buildAtlas, paintTreeline } from './sprites.js'
 import { chooseHill, createTerrain } from './terrain.js'
-import { lightingFor, moonPhaseName, momentsOf, PLACES, skyAt } from './sky/astro.js'
+import { lightingFor, moonPhaseName, momentsOf, PLACES, raDecToVector, skyAt, toWorld } from './sky/astro.js'
+import starData from './sky/stars.json'
 import { DEPART_MARGIN } from './travel.js'
+import Cabinet from './games/Cabinet.vue'
+import Journal from './games/Journal.vue'
+import SkippingHud from './games/SkippingHud.vue'
+import WoodsGameHud from './games/WoodsGameHud.vue'
+import GameIntro from './games/GameIntro.vue'
+import ClearingPanel from './ClearingPanel.vue'
+import CompassRose from './CompassRose.vue'
+import { bearingOf } from './compass.js'
+import { makeRoom } from './labels.js'
+import { seatedView } from './seat.js'
+import { createBests } from './games/bests.js'
+import { journalFor, markFound, practiceStorage, recordRound } from './games/journal.js'
+import { createLeafBoats, LEAF_BOATS } from './games/leafboats.js'
+import { BE_THE_SCARECROW, createScarecrow } from './games/scarecrow.js'
+import { createSteppingStones, STEPPING_STONES } from './games/steppingstones.js'
+import { createStillness, STILLNESS } from './games/stillness.js'
+import { cairnSpots, clearingGameAt, findGameAt } from './games/places.js'
+import { createSkipping, SKIPPING } from './games/skipping.js'
+import { gameById, JOURNAL_GAMES } from './games/registry.js'
+import { sound } from './games/sound.js'
+import { createStars, STARS } from './games/stars.js'
+import { createTraces } from './games/traces.js'
+import { createTraceView } from './games/traceview.js'
+
 
 /**
  * The 2.5D woods: renders the day's woods from a seed and lets you roam them. Who else is there comes
@@ -154,6 +231,8 @@ const props = defineProps({
   seed: { type: String, required: true },
   /** Clearing to start in (null: just outside the first one). */
   spawn: { type: String, default: null },
+  /** Where your boat came ashore: a bearing (radians) round the island. You start beside it. */
+  landing: { type: Number, default: null },
   /** (world) => company; called whenever the woods are (re)built. */
   makeCompany: { type: Function, required: true },
   myName: { type: String, default: '' },
@@ -161,6 +240,19 @@ const props = defineProps({
   demo: { type: Boolean, default: false },
   /** {id, text}: something to tell the user (connection trouble, server notices). */
   notice: { type: Object, default: null },
+  /** The arcade: carry you to this game's spot (and to night, if it needs the dark). Demo only. */
+  play: { type: String, default: null },
+  /** Keep scores and keepsakes in the arcade's practice journal, not your real one. */
+  practice: { type: Boolean, default: false },
+  /**
+   * Whose map to remember for the day (an account's key, or 'demo'): what you've explored is kept
+   * on this device for that account only. null keeps nothing.
+   */
+  remember: { type: String, default: null },
+  /** Grow these nine clearings instead of the day's pick (the demo's ?visit=). [{id, name}] in grid order. */
+  clearings: { type: Array, default: null },
+  /** The demo's ?visit=: start in this clearing, at midnight (its northern lights on, if it has them). */
+  visit: { type: String, default: null },
 })
 const emit = defineEmits(['select-shade', 'regrow'])
 
@@ -171,8 +263,12 @@ const summitName = SUMMIT_NAME
 const glCanvas = ref(null)
 const mapCanvas = ref(null)
 const labelsEl = ref(null)
-const logEl = ref(null)
-const inputEl = ref(null)
+const panel = ref(null) // the sitting panel (its input has focus(), blur())
+const compass = ref(null)
+/** Sitting in a clearing: its id, or null while you're on your feet. */
+const seated = ref(null)
+/** The clearing's own game, offered once you've sat down. */
+const clearingGame = shallowRef(null)
 const failed = ref('')
 const here = ref(null) // the clearing you're standing in
 const atSummit = ref(false)
@@ -186,6 +282,58 @@ const dither = ref(true)
 const visibility = ref(1)
 const draft = ref('')
 const company = shallowRef(null)
+// the small games
+const cabinet = shallowRef(null) // {key, game, place, extra}
+const journalOpen = ref(false)
+const gamePrompt = ref(null) // {id, label, available, note, ...}
+const skipHud = shallowRef({ active: false, state: {} })
+const woodsGame = ref(null) // 'stars' | 'leafboats' | one of WOODS_PLAY, while one plays out in the woods
+/** The games played out in the woods with their own camera and hud: on a bench, in a scarecrow, on the stones. */
+const WOODS_PLAY = { stillness: STILLNESS, scarecrow: BE_THE_SCARECROW, steppingstones: STEPPING_STONES }
+const WOODS_META = { stars: STARS, leafboats: LEAF_BOATS, ...WOODS_PLAY }
+/** The arcade, carrying you to a woods game at a minor place: make sure today's woods have one. */
+const SITE_FOR_PLAY = { stillness: 'bench', scarecrow: 'scarecrow' }
+const woodsHud = shallowRef(null)
+const woodsIntro = ref(null) // a woods game's title screen, before it starts: {game, title, help}
+const overlayEl = ref(null)
+const overlay = ref({ w: 4, h: 4, scale: 1 })
+const traces = computed(() => createTraces({ live: !props.demo, seed: props.seed }))
+const journalStorage = props.practice ? practiceStorage : globalThis.localStorage
+const woodsInput = { pressed: false, taps: new Set(), pointer: null }
+let woodsSpot = null
+let tracesAt = -Infinity
+let frameDt = 0
+let warmth = 0 // tonight's jars of fireflies, warming the pool's light
+let carried = false
+const woodsLines = computed(() => {
+  const h = woodsHud.value
+  if (!h) return []
+  if (WOODS_PLAY[woodsGame.value]) return h.lines
+  if (woodsGame.value === 'stars') {
+    const tally = `${h.joined} joined · ${h.score}`
+    if (h.phase === 'figure') return [h.figure || 'Join the figure', tally, ...(h.shower ? [h.shower] : [])]
+    return [h.message || 'Look up…', tally]
+  }
+  if (h.phase === 'pick') return [`Choose a leaf: ← oak (quick but twitchy) or maple (steady but slow) →`, `Now: ${h.leaf} · Space to drop it`]
+  return [`${h.toGo} to go · ${h.time.toFixed(1)}s`, h.seeds ? `${h.seeds} seed${h.seeds === 1 ? '' : 's'} gathered` : 'puff ← → to steer']
+})
+const woodsMeter = computed(() => {
+  const h = woodsHud.value
+  if (!h) return null
+  if (WOODS_PLAY[woodsGame.value]) return h.meter
+  if (woodsGame.value === 'stars') return h.phase === 'figure' ? h.time / h.timeMax : null
+  return h.phase === 'float' ? 1 - h.toGo / Math.max(1, h.total) : null
+})
+const day = computed(() => props.seed.slice(0, 10))
+const bests = computed(() => createBests({ live: !props.demo, seed: props.seed }))
+const audio = sound()
+const volume = ref(audio.volume)
+const muted = ref(audio.muted)
+watch([volume, muted], ([v, m]) => audio.set({ volume: v, muted: m }))
+let skipPressed = false
+let skipPlace = null // the beach (or pool) you're skipping from
+let promptAt = 0
+let cabinetKey = 0
 const timeMode = ref('live') // live | lapse | fixed
 const placeId = ref(PLACES[0].id)
 const skyText = ref('')
@@ -198,7 +346,10 @@ const visibleLog = computed(() =>
     .map((m) => ({ ...m, opacity: Math.max(0.15, 1 - (now.value - m.ts) / MESSAGE_LIFETIME_MS) })),
 )
 const chatState = computed(() => company.value?.chat(here.value?.id) ?? { open: false, note: null })
-watch(visibleLog, () => nextTick(() => logEl.value && (logEl.value.scrollTop = logEl.value.scrollHeight)))
+/** The last few things said, for those passing through. */
+const lastSaid = computed(() => visibleLog.value.slice(-3))
+/** Who else is in this clearing (looked at afresh each second, with the clock). */
+const people = computed(() => (now.value && company.value?.people(here.value?.id)) || [])
 // the server turned down something you said: give it back to edit
 watch(
   () => company.value?.bounced?.value,
@@ -213,13 +364,11 @@ const GATHER_WORDS = {
   lanternHang: 'under the lantern',
   lanternGround: 'by the lantern',
   lanternPost: 'by the lantern',
+  campfire: 'by the fire',
+  stumpfire: 'by the smouldering stump',
+  foxfire: 'by the glowing logs',
 }
 const gatherWord = computed(() => GATHER_WORDS[themeOf(here.value?.id).focal] || 'here')
-const quietLine = computed(() => {
-  const sub = themeOf(here.value?.id).subtitle
-  return `${sub[0].toUpperCase()}${sub.slice(1)}. Say something, or just stay a while.`
-})
-
 let renderer = null
 let camera = null
 let lowRes = null
@@ -232,6 +381,9 @@ let last = 0
 let time = 0
 let seq = 0
 let camY = null
+let seatBlend = 0 // 0 on your feet … 1 settled in your seat
+let seatView = null // the view you're settling into (or getting up from)
+let seatShift = { x: 0, y: 0 } // how far the picture moves over, so the panel doesn't cover the fire
 let skyClock = Date.now()
 let skyComputedAt = -Infinity
 let sky = null
@@ -266,14 +418,33 @@ function spawnPoint(woods, layout, id) {
 }
 
 function build() {
+  world?.skipping?.dispose()
+  world?.stars?.dispose()
+  world?.leafboats?.dispose()
+  Object.values(world?.play ?? {}).forEach((g) => g.dispose())
+  world?.traceView?.dispose()
+  woodsGame.value = null
+  woodsIntro.value = null
+  seated.value = null
+  seatBlend = 0
+  woodsHud.value = null
   world?.view.dispose()
-  const woods = generateWoods(props.seed)
-  const decor = generateDecor(woods)
+  saveMemory()
+  const woods = generateWoods(props.seed, props.clearings ? { rooms: props.clearings } : {})
+  if (props.demo && props.play === 'steppingstones' && !woods.bridges.some((b) => b.kind === 'stones')) {
+    // the arcade, carrying you to the stepping stones on a day the stream has none: lay some
+    const b = woods.bridges[woods.bridges.length - 1]
+    if (b) b.kind = 'stones'
+  }
   const hill = chooseHill(woods)
-  const layout = layoutWoods(woods, decor, { hill })
-  const terrain = createTerrain(woods, { padding: DECOR_PADDING, ponds: layout.ponds, hill })
+  const shore = createShore(woods, { hill }) // the woods are an island
+  woods.stream = runStreamToLake(woods.stream, shore)
+  const decor = generateDecor(woods)
+  const sites = placeSites(woods, { hill, shore, want: props.demo ? SITE_FOR_PLAY[props.play] : null })
+  const layout = layoutWoods(woods, decor, { hill, sites, shore })
+  const terrain = createTerrain(woods, { padding: ISLAND_PADDING, ponds: layout.ponds, hill, shore })
   const net = buildNetwork(woods)
-  const view = createWorld({ woods, layout, terrain, atlas, treelineCanvas, padding: DECOR_PADDING, uniforms })
+  const view = createWorld({ woods, layout, terrain, atlas, treelineCanvas, padding: ISLAND_PADDING, uniforms })
   world = {
     woods,
     decor,
@@ -282,18 +453,61 @@ function build() {
     net,
     view,
     gather: new Map(layout.hearths.map((h) => [h.clearing, h])),
-    ctrl: createController(woods, layout, { padding: DECOR_PADDING, start: spawnPoint(woods, layout, props.spawn) }),
-    discovered: new Set([props.spawn || woods.clearings[0].id]),
-    found: new Set(),
+    ctrl: createController(woods, layout, {
+      padding: ISLAND_PADDING,
+      start: props.landing != null && !props.spawn ? landingAt(shore, woods.stream, props.landing).stand : spawnPoint(woods, layout, props.spawn),
+    }),
+    landing: props.landing,
+    boatSpots: new Map(), // boat id -> where it lies on the shore
+    boatsKey: '',
+    discovered: new Set(props.spawn ? [props.spawn] : []),
+    found: new Set(), // clearings arrived in, and 'summit'
+    sitesFound: new Set(),
     swell: new Map(),
-    landmarksSeen: new Set(),
     lastReveal: null,
+    seats: new Map(), // clearing id -> the view from your seat there (worked out when you first sit)
   }
-  mapView = createMapRenderer(mapCanvas.value, woods, decor)
+  mapView = createParchmentMap(mapCanvas.value, { woods, layout, hill, sites, seed: props.seed })
+  recallMemory()
+  const map = mapView
+  setTimeout(() => map === mapView && map.prepare(), 1500) // ink the sheet before you first open it
   here.value = null
   camY = null
   clearLabels()
   company.value = props.makeCompany(world)
+  world.skipping = createSkipping({
+    scene: view.scene,
+    terrain,
+    layout,
+    woods,
+    sound: audio,
+    light: () => light,
+    finish: finishSkip,
+  })
+  skipHud.value = { active: false, state: world.skipping.hud }
+  world.stars = createStars({ catalogue: starData.stars, sound: audio, traces: traces.value, day: day.value, storage: journalStorage, finish: (r) => finishWoods('stars', 'knoll', r) })
+  world.leafboats = createLeafBoats({ scene: view.scene, terrain, woods, sound: audio, traces: traces.value, day: day.value, finish: (r) => finishWoods('leafboats', woodsSpot?.place, r) })
+  const finishAt = (id) => (r) => finishWoods(id, woodsSpot?.place, r)
+  world.play = {
+    stillness: createStillness({ terrain, woods, sound: audio, finish: finishAt('stillness') }),
+    scarecrow: createScarecrow({ terrain, sound: audio, finish: finishAt('scarecrow') }),
+    steppingstones: createSteppingStones({ terrain, woods, crossings: view.crossings, sound: audio, finish: finishAt('steppingstones') }),
+  }
+  world.cairns = cairnSpots({ shore, stream: woods.stream, summit: layout.summit })
+  world.traceView = createTraceView({ scene: view.scene, traces: traces.value, terrain, shore, stream: woods.stream, cairns: world.cairns })
+  tracesAt = -Infinity
+  // the northern lights show over Northlight Heath on some nights: the day's seed decides which
+  world.auroraTonight = makeRng(`${props.seed}/aurora`).next() < 0.45 || Boolean(props.visit)
+  if (props.visit && props.demo && !carried) {
+    carried = true
+    nextTick(() => setMoment('midnight'))
+  }
+  if (props.play && props.demo && !carried) {
+    carried = true
+    nextTick(() => carryTo(props.play))
+    return
+  }
+  if (props.landing != null && !props.spawn) bannerFor('The Twilight Woods', 'you have come ashore on the island', 5600)
 }
 
 watch(
@@ -303,6 +517,45 @@ watch(
     if (renderer) build()
   },
 )
+
+// What you've explored today stays on this device (never the server), for today's woods only, and
+// for each account apart. Trips from the arcade (?play) and visits (?visit) are carried straight to
+// a place, so they neither remember nor add to it.
+const memoryKey = () => (props.remember && !props.play && !props.visit ? `shadedwoods.map.${props.remember}` : null)
+let memorySavedAt = 0
+
+function saveMemory() {
+  const key = memoryKey()
+  if (!world || !mapView || !key) return
+  try {
+    const memory = {
+      seed: world.woods.seed,
+      ...mapView.snapshot(),
+      discovered: [...world.discovered],
+      found: [...world.found],
+      sitesFound: [...world.sitesFound],
+    }
+    localStorage.setItem(key, JSON.stringify(memory))
+  } catch {
+    // storage full or unavailable: the map just won't outlast the page
+  }
+}
+
+function recallMemory() {
+  try {
+    localStorage.removeItem('shadedwoods.map') // (the old memory, shared by every account: let it go)
+    const key = memoryKey()
+    if (!key) return
+    const memory = JSON.parse(localStorage.getItem(key) || 'null')
+    if (!memory || memory.seed !== world.woods.seed) return // another day's woods: start afresh
+    mapView.restore(memory)
+    memory.discovered?.forEach((id) => world.discovered.add(id))
+    memory.found?.forEach((id) => world.found.add(id))
+    memory.sitesFound?.forEach((id) => world.sitesFound.add(id))
+  } catch {
+    // unreadable memory: start afresh
+  }
+}
 
 function initRenderer() {
   try {
@@ -347,6 +600,7 @@ function resize() {
   const lw = Math.ceil(w / scale)
   const lh = Math.ceil(h / scale)
   lowRes.setSize(lw, lh)
+  overlay.value = { w: lw, h: lh, scale }
   post.material.uniforms.uLowRes.value.set(lw, lh)
   camera.aspect = lw / lh
   // On tall (portrait) screens, widen the view so you can still see around you (~62° across).
@@ -355,6 +609,7 @@ function resize() {
   camera.fov = Math.min(100, Math.max(68, neededVertical))
   camera.updateProjectionMatrix()
   if (mapOpen.value) mapView?.resize()
+  measurePanel()
 }
 
 watch(dither, (v) => post && (post.material.uniforms.uDither.value = v ? 1 : 0))
@@ -467,7 +722,9 @@ function placeLabels() {
   const crowd = company.value
   const st = world.ctrl.state
   const live = new Set()
-  crowd.spirits.forEach((s) => {
+  const shown = []
+  const me = seated.value ? crowd.me(here.value?.id) : null
+  ;(me ? [...crowd.spirits, me] : crowd.spirits).forEach((s) => {
     live.add(s.key)
     const el = labelFor(s)
     const at = crowd.placeOf(s, gather)
@@ -476,18 +733,22 @@ function placeLabels() {
       el.style.display = 'none'
       return
     }
-    project.set(at.x, terrain.height(at.x, at.z) + at.y + 0.9, at.z).project(camera)
+    project.set(at.x, terrain.height(at.x, at.z) + at.y + 0.6, at.z).project(camera)
     if (project.z > 1 || Math.abs(project.x) > 1.1 || Math.abs(project.y) > 1.1) {
       el.style.display = 'none'
       return
     }
     el.style.display = 'block'
-    el.style.transform = `translate(-50%, -100%) translate(${((project.x + 1) / 2) * window.innerWidth}px, ${((1 - project.y) / 2) * window.innerHeight}px)`
+    shown.push({ el, x: ((project.x + 1) / 2) * window.innerWidth, y: ((1 - project.y) / 2) * window.innerHeight })
     el.style.opacity = String(Math.min(1, (24 - dist) / 8))
     el.children[0].textContent = s.said?.text ?? ''
-    el.children[1].textContent = s.name
+    el.children[1].textContent = s === me && s.name !== 'You' ? `${s.name} (you)` : s.name
     el.children[1].style.color = s.color
   })
+  // names and words make room for each other: the lowest stay put, the rest move up clear of them
+  for (const l of shown) Object.assign(l, { w: l.el.offsetWidth, h: l.el.offsetHeight })
+  makeRoom(shown)
+  for (const l of shown) l.el.style.transform = `translate(-50%, -100%) translate(${l.x}px, ${l.y}px)`
   for (const [key, el] of labelNodes) {
     if (live.has(key)) continue
     el.remove()
@@ -498,6 +759,26 @@ function placeLabels() {
 // ---------------------------------------------------------------- the loop
 
 const VIOLET = [0.79, 0.63, 1.0]
+/** Every boat on the shore, where it lies (worked out once per boat), and kept solid to walk into. */
+function boatsOnShore() {
+  const list = company.value.boats()
+  const key = list.map((b) => `${b.id}@${b.bearing}`).join('|')
+  const spots = []
+  for (const b of list) {
+    let spot = world.boatSpots.get(`${b.id}@${b.bearing}`)
+    if (!spot) {
+      spot = landingAt(world.layout.shore, world.woods.stream, b.bearing)
+      world.boatSpots.set(`${b.id}@${b.bearing}`, spot)
+    }
+    spots.push({ ...spot, mine: b.mine })
+  }
+  if (key !== world.boatsKey) {
+    world.boatsKey = key
+    world.ctrl.setObstacles(spots.flatMap((sp) => sp.parts))
+  }
+  return spots
+}
+
 function updateDynamic() {
   const { view, layout, gather, terrain, ctrl } = world
   const crowd = company.value
@@ -506,8 +787,10 @@ function updateDynamic() {
   const dyn = view.dynamic
   dyn.reset()
   const frame = Math.floor(time * 7) % 2
+  const FLICKERING = { whitefire: 1.2, bluefire: 1.2, campfire: 1.2, stumpfire: 2.3, foxfire: 2.4 } // focal -> width
   for (const h of layout.hearths) {
-    if (h.focal === 'whitefire' || h.focal === 'bluefire') dyn.add(`${h.focal}_${frame}`, h.x, H(h.x, h.z), h.z, 1.2)
+    const w = FLICKERING[h.focal]
+    if (w) dyn.add(`${h.focal}_${frame}`, h.x, H(h.x, h.z), h.z, w)
     if (h.focal === 'wisps') {
       for (let i = 0; i < 5; i += 1) {
         const a = time * 0.3 + (i / 5) * Math.PI * 2
@@ -523,6 +806,10 @@ function updateDynamic() {
     if (!at || s.fade <= 0) continue
     dyn.add('spirit', at.x, H(at.x, at.z) + at.y - 0.35, at.z, 0.75, { tint: hexTint(s.color), opacity: s.fade })
   }
+  // and you, once you've sat down, where the others see you
+  const me = seatBlend > 0 ? crowd.me(here.value?.id) : null
+  const myPlace = me && crowd.placeOf(me, gather)
+  if (myPlace) dyn.add('spirit', myPlace.x, H(myPlace.x, myPlace.z) + myPlace.y - 0.35, myPlace.z, 0.75, { tint: hexTint(me.color), opacity: seatBlend })
   // company in clearings you're not in: unnamed lights round the fire, seen from afar
   for (const h of layout.hearths) {
     const n = Math.min(6, crowd.glows(h.clearing))
@@ -538,6 +825,24 @@ function updateDynamic() {
   for (const w of crowd.lights({ x: cam.x, z: cam.z })) {
     dyn.add('spirit', w.x, H(w.x, w.z) + 0.9, w.z, 0.6, { opacity: w.alpha * 0.85 })
   }
+  // boats, Doom-style: side-on or end-on, whichever way you're looking at them
+  for (const boat of boatsOnShore()) {
+    const d = Math.hypot(boat.x - cam.x, boat.z - cam.z)
+    if (d > 120) continue
+    const view = Math.atan2(boat.z - cam.z, boat.x - cam.x) - boat.inland
+    const along = Math.abs(Math.cos(view)) > 0.78
+    const y = H(boat.x, boat.z) - 0.15
+    if (along) dyn.add('boat_end', boat.x, y, boat.z, 1.45)
+    else dyn.add('boat_side', boat.x, y, boat.z, 3.4, { flip: Math.sin(view) > 0 })
+  }
+  world.skipping?.draw(dyn)
+  if (woodsGame.value === 'leafboats') {
+    world.leafboats.update(frameDt, { left: woodsInput.taps.has('left'), right: woodsInput.taps.has('right'), pressed: woodsInput.pressed }, dyn)
+  }
+  const playing = world.play?.[woodsGame.value]
+  if (playing) playing.update(frameDt, { taps: woodsInput.taps, pressed: woodsInput.pressed, held: woodsHeld() }, dyn)
+  for (const g of Object.values(world.play ?? {})) g.ambient?.(frameDt, dyn, { x: cam.x, z: cam.z })
+  world.traceView.update(dyn, { x: cam.x, z: cam.z }, time, light.day) // cairns left standing, lanterns on the lake
   dyn.commit()
 }
 
@@ -566,9 +871,30 @@ function updateLights(dt) {
     const y = terrain.height(h.x, h.z) + 1.1
     L[i + 1].set(h.x, y, h.z, theme.light.radius + Math.min(people, 6) * 2 + swell * 10) // company and arrival brighten it
     const k = flicker * (1 + swell * 0.8) * (1 - light.day * 0.6)
-    C[i + 1].setRGB(theme.light.color[0] * k, theme.light.color[1] * k, theme.light.color[2] * k)
+    const c = h.clearing === 'clearing_1' && warmth > 0 ? mix(theme.light.color, [1.5, 1.1, 0.55], warmth * 0.6) : theme.light.color
+    C[i + 1].setRGB(c[0] * k, c[1] * k, c[2] * k)
     if (h.focal.startsWith('lantern') || h.focal.endsWith('fire')) lanterns.push({ h, y, d: Math.hypot(h.x - st.x, h.z - st.z) })
   })
+  // the minor places that glow (a left lantern, a shrine's candle), nearest first, in the lights left over
+  const free = MAX_LIGHTS - 1 - layout.hearths.length
+  const lit = layout.sites
+    .filter((site) => site.light)
+    .map((site) => ({ site, d: Math.hypot(site.x - st.x, site.z - st.z) }))
+    .sort((a, b) => a.d - b.d)
+  for (let i = 0; i < free; i += 1) {
+    const slot = 1 + layout.hearths.length + i
+    const l = lit[i]
+    if (!l || l.d > 90) {
+      L[slot].set(0, -999, 0, 0.001)
+      C[slot].setRGB(0, 0, 0)
+      continue
+    }
+    const { site } = l
+    const flicker = 0.9 + 0.1 * Math.sin(time * 8.3 + site.x) * Math.sin(time * 4.9 + site.z)
+    const k = flicker * (1 - light.day * 0.7)
+    L[slot].set(site.x, terrain.height(site.x, site.z) + 1, site.z, site.light.radius)
+    C[slot].setRGB(site.light.color[0] * k, site.light.color[1] * k, site.light.color[2] * k)
+  }
   lanterns.sort((a, b) => a.d - b.d)
   R.forEach((r, i) => {
     const l = lanterns[i]
@@ -577,11 +903,11 @@ function updateLights(dt) {
   })
 }
 
-function bannerFor(title, subtitle, ms) {
+function bannerFor(title, subtitle, ms, minor = false) {
   if (bannerTimer) clearTimeout(bannerTimer)
   seq += 1
   const id = seq
-  banner.value = { id, title, subtitle }
+  banner.value = { id, title, subtitle, minor }
   bannerTimer = setTimeout(() => banner.value?.id === id && (banner.value = null), ms)
 }
 
@@ -623,14 +949,50 @@ function checkPlaces() {
     atSummit.value = false
   }
 
+  // the minor places: found the first time you come close, named quietly after that
   let near = ''
-  for (const l of woods.landmarks) {
-    if (Math.hypot(st.x - l.x, st.z - l.z) < 6) {
-      world.landmarksSeen.add(l.node)
-      near = LANDMARK_LABELS[l.kind]
+  for (const site of layout.sites) {
+    const d = Math.hypot(st.x - site.x, st.z - site.z)
+    if (d > site.clear + 2.5) continue
+    if (!world.sitesFound.has(site.id)) {
+      world.sitesFound.add(site.id)
+      bannerFor(site.name, site.line, 4800, true)
+      saveMemory()
+    } else if (!banner.value) {
+      near = site.name
     }
   }
+  for (const l of woods.landmarks) {
+    if (l.kind === 'bank' && Math.hypot(st.x - l.x, st.z - l.z) < 6) near = LANDMARK_LABELS.bank
+  }
   caption.value = near
+}
+
+const ahead = new THREE.Vector3()
+const standingAt = new THREE.Vector3()
+const standingTurn = new THREE.Quaternion()
+const seatTurn = new THREE.Quaternion()
+const calm = window.matchMedia('(prefers-reduced-motion: reduce)')
+
+/** Ease the camera from where you stand into your seat by the fire, and back when you get up. */
+function settle(dt) {
+  const was = seatBlend
+  const step = calm.matches ? 1 : dt / 1.2
+  seatBlend = Math.max(0, Math.min(1, seatBlend + (seated.value ? step : -step)))
+  if (!seatBlend || !seatView) {
+    if (was) camera.clearViewOffset()
+    return
+  }
+  const k = smoothstep(0, 1, seatBlend)
+  standingAt.copy(camera.position)
+  standingTurn.copy(camera.quaternion)
+  camera.position.set(...seatView.from)
+  camera.lookAt(...seatView.at)
+  seatTurn.copy(camera.quaternion)
+  camera.position.lerpVectors(standingAt, camera.position, k)
+  camera.quaternion.slerpQuaternions(standingTurn, seatTurn, k)
+  const { w, h, scale } = overlay.value
+  camera.setViewOffset(w, h, (seatShift.x / scale) * k, (seatShift.y / scale) * k, w, h)
 }
 
 function frame(t) {
@@ -640,7 +1002,7 @@ function frame(t) {
   time += dt
   const { ctrl, terrain } = world
 
-  const typing = document.activeElement === inputEl.value
+  const typing = isTyping()
   const k = (code) => !typing && keys.has(code)
   const input = {
     forward: (k('KeyW') || k('ArrowUp') ? 1 : 0) - (k('KeyS') || k('ArrowDown') ? 1 : 0) + touch.forward,
@@ -648,35 +1010,81 @@ function frame(t) {
     strafe: (k('KeyE') ? 1 : 0) - (k('KeyQ') ? 1 : 0),
     run: k('ShiftLeft') || k('ShiftRight'),
   }
-  const st = ctrl.update(dt, mapOpen.value ? {} : input)
+  const playing = cabinet.value || skipHud.value.active || journalOpen.value || woodsGame.value || woodsIntro.value
+  if (skipHud.value.active && (input.forward || input.turn || input.strafe)) stopSkipping() // walking away stops it
+  const st = ctrl.update(dt, mapOpen.value || playing || seated.value ? {} : input)
+  if (woodsGame.value === 'stars') {
+    // look up toward the figure
+    const look = world.stars.look
+    if (look) {
+      const yaw = Math.atan2(look[2], look[0])
+      const pitch = Math.max(-0.6, Math.min(1.35, Math.asin(look[1])))
+      const k = Math.min(1, dt * 2.5)
+      st.yaw += (((yaw - st.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI) * k
+      st.pitch += (pitch - st.pitch) * k
+    }
+  }
+  if (skipHud.value.active) {
+    world.skipping.update(dt, { pressed: skipPressed })
+    skipPressed = false
+  }
+  if (t - promptAt > 150 && !playing) {
+    promptAt = t
+    gamePrompt.value = seated.value ? null : findGame()
+    clearingGame.value = seated.value ? clearingGameAt(seated.value, light.day) : null
+  }
   const lookKeys = (k('KeyR') || k('PageUp') ? 1 : 0) - (k('KeyF') || k('PageDown') ? 1 : 0)
-  if (lookKeys) ctrl.lookBy(lookKeys * 1.2 * dt)
+  if (lookKeys && !seated.value) ctrl.lookBy(lookKeys * 1.2 * dt)
 
   const eye = terrain.height(st.x, st.z) + EYE_HEIGHT + Math.sin(st.bob) * 0.07
   camY = camY === null ? eye : camY + (eye - camY) * Math.min(1, dt * 12)
   camera.position.set(st.x, camY, st.z)
   camera.rotation.set(st.pitch, -st.yaw - Math.PI / 2, 0)
+  const leafView = woodsGame.value === 'leafboats' ? world.leafboats.view : null
+  if (leafView) {
+    // follow the leaf downstream, from just above
+    camera.position.set(...leafView.from)
+    camera.lookAt(...leafView.at)
+  }
+  const playView = world.play?.[woodsGame.value]?.view
+  if (playView) {
+    // on the bench, inside the scarecrow, on the stones
+    camera.position.set(...playView.from)
+    camera.lookAt(...playView.at)
+  }
+
+  if (!leafView && !playView) settle(dt)
+  camera.getWorldDirection(ahead)
+  compass.value?.point(bearingOf(ahead.x, ahead.z))
 
   advanceSky(dt)
   const fog = applyAtmosphere()
   world.view.sky.update(sky, light, camera.position, time, fog)
+  world.view.sky.setAurora(auroraNow(st))
 
   company.value.update(dt, here.value, { x: st.x, z: st.z })
+  frameDt = dt
   updateDynamic()
+  lookForTraces()
   updateLights(dt)
-  uniforms.uCam.value.set(st.x, camY, st.z)
+  uniforms.uCam.value.copy(camera.position)
   uniforms.uTime.value = time
 
   renderer.setRenderTarget(lowRes)
   renderer.render(world.view.scene, camera)
   renderer.setRenderTarget(null)
   renderer.render(post.scene, post.camera)
+  if (woodsGame.value === 'stars') playStars(dt)
+  if (woodsHud.value?.end && (woodsInput.pressed || woodsInput.pointer?.tapped)) replayWoods()
+  woodsInput.pressed = false
+  woodsInput.taps.clear()
+  if (woodsInput.pointer) woodsInput.pointer.tapped = false
 
   checkPlaces()
   placeLabels()
 
-  if (!world.lastReveal || Math.hypot(st.x - world.lastReveal.x, st.z - world.lastReveal.z) > 1) {
-    mapView.reveal(st.x, st.z, 26)
+  if (!world.lastReveal || Math.hypot(st.x - world.lastReveal.x, st.z - world.lastReveal.z) > 1.5) {
+    mapView.reveal(st.x, st.z, 24)
     world.lastReveal = { x: st.x, z: st.z }
   }
   if (mapOpen.value) {
@@ -684,16 +1092,301 @@ function frame(t) {
       player: { x: st.x, z: st.z },
       heading: st.yaw,
       dt,
-      time,
-      mapMode: true,
-      revealAll: false,
-      showGraph: false,
       discovered: world.discovered,
-      landmarksSeen: world.landmarksSeen,
-      wisps: [],
-      highlight: null,
+      found: world.found,
+      sitesFound: world.sitesFound,
+      boat: boatsOnShore().find((b) => b.mine) ?? null,
     })
   }
+  if (t - memorySavedAt > 20_000) {
+    memorySavedAt = t
+    saveMemory()
+  }
+}
+
+// ---------------------------------------------------------------- the small games
+
+/** Is there a game to play here? (Where each game is found: games/places.js.) */
+function findGame() {
+  const st = world.ctrl.state
+  return findGameAt({
+    at: { x: st.x, z: st.z, yaw: st.yaw },
+    atSummit: atSummit.value,
+    summit: world.layout.summit,
+    day: light.day,
+    sites: world.layout.sites,
+    cairns: world.cairns,
+    myBoat: boatsOnShore().find((b) => b.mine) ?? null,
+    skipping: world.skipping,
+    leafboats: world.leafboats,
+    stepping: world.play.steppingstones,
+  })
+}
+
+/** Off a woods game's title screen and into it. */
+function beginWoods() {
+  const intro = woodsIntro.value
+  if (!intro) return
+  woodsIntro.value = null
+  keys.clear()
+  const game = intro.game
+  if (game.id === 'skipping') {
+    skipPlace = game.spot.place
+    world.skipping.start(game.spot)
+    skipHud.value = { active: true, state: world.skipping.hud }
+    return
+  }
+  woodsSpot = game
+  startWoods(game.id)
+}
+
+/** Directions held down, for the woods games that turn (the scarecrow) or watch for it (the bench). */
+function woodsHeld() {
+  const k = (c) => keys.has(c)
+  return { left: k('KeyA') || k('ArrowLeft'), right: k('KeyD') || k('ArrowRight'), up: k('KeyW') || k('ArrowUp'), down: k('KeyS') || k('ArrowDown') }
+}
+
+/** Keep the gathering clear of the panel: beside it on a wide screen, above it on a narrow one. */
+function measurePanel() {
+  const el = panel.value?.$el
+  if (!el) return
+  seatShift = window.innerWidth <= 720 ? { x: 0, y: el.offsetHeight / 2 } : { x: (el.offsetWidth + 16) / 2, y: 0 }
+}
+
+/** Sit down with whoever's in this clearing. talk: start typing straight away. */
+function sit({ talk = false } = {}) {
+  const c = here.value
+  if (!c || seated.value || !chatState.value.open) return
+  audio.wake()
+  keys.clear()
+  Object.assign(touch, { id: null, forward: 0, turn: 0 })
+  drag = null
+  if (!world.seats.has(c.id)) {
+    const tallOf = (b) => (b.w * (atlas.cells[b.sprite]?.h ?? 1)) / (atlas.cells[b.sprite]?.w ?? 1)
+    world.seats.set(c.id, seatedView({ hearth: world.gather.get(c.id), clearing: c, boards: world.layout.boards, height: world.terrain.height, tallOf }))
+  }
+  seatView = world.seats.get(c.id)
+  seated.value = c.id
+  gamePrompt.value = null
+  clearingGame.value = clearingGameAt(c.id, light.day)
+  nextTick(() => {
+    measurePanel()
+    if (talk) panel.value?.focus()
+  })
+}
+
+/** Back on your feet, where you sat down. */
+function stand() {
+  panel.value?.blur()
+  seated.value = null
+  promptAt = 0
+}
+// carried off, or the woods have regrown: you're not sitting there any more
+watch(here, (c) => seated.value && c?.id !== seated.value && stand())
+
+function openGame(game) {
+  if (!game?.available || cabinet.value || skipHud.value.active || woodsGame.value || woodsIntro.value) return
+  audio.wake()
+  keys.clear()
+  markFound(game.id, journalStorage) // found: it has a page in your journal now
+  if (game.id === 'skipping' || game.id === 'stars' || game.id === 'leafboats' || WOODS_PLAY[game.id]) {
+    // the games played out in the woods: their title screen first, over the woods
+    const meta = gameById(game.id)?.game ?? WOODS_META[game.id]
+    woodsIntro.value = { game, title: meta.title, help: meta.help ?? '' }
+    return
+  }
+  const entry = gameById(game.id)
+  if (!entry) return
+  const extra = {
+    dayLight: light.day, // the games that change after dark keep the woods' hours
+    ...(game.id === 'runebreak'
+      ? { net: company.value.runebreakNet() }
+      : game.id === 'darkness'
+        ? { shades: 1 + company.value.occupancy(here.value?.id) }
+        : game.id === 'rowing'
+          ? { landing: props.landing }
+          : game.id === 'northlight'
+            ? { aurora: world.auroraTonight }
+            : {}),
+  }
+  cabinetKey += 1
+  cabinet.value = { key: cabinetKey, game: entry.game, place: game.place, extra }
+}
+
+function closeGame() {
+  const id = cabinet.value?.game.id
+  cabinet.value = null
+  keys.clear()
+  if (id === 'cairn' || id === 'rowing') world.traceView.refresh() // see what you left
+}
+
+// the games played out in the woods: the stars over the knoll, a leaf on the stream
+
+function startWoods(id) {
+  woodsInput.pointer = null
+  if (id === 'stars') {
+    world.stars.start({
+      dirOf: (i) => {
+        const star = starData.stars[i]
+        return toWorld(sky.eqjToWorld, raDecToVector(star[0], star[1]))
+      },
+      date: new Date(skyClock),
+    })
+    woodsHud.value = world.stars.hud
+  } else if (id === 'leafboats') {
+    world.leafboats.start(woodsSpot.spot)
+    woodsHud.value = world.leafboats.hud
+  } else {
+    world.play[id].start({ ...woodsSpot, ...(woodsSpot.spot || {}), yaw: world.ctrl.state.yaw })
+    woodsHud.value = world.play[id].hud
+  }
+  woodsGame.value = id
+}
+
+function replayWoods() {
+  const id = woodsGame.value
+  if (!id) return
+  if (id === 'stars') world.stars.stop()
+  else if (id === 'leafboats') world.leafboats.stop()
+  else world.play[id]?.stop()
+  if (id === 'stars') tracesAt = -Infinity // your lines join tonight's sky
+  startWoods(id)
+}
+
+function stopWoodsGame() {
+  if (woodsGame.value === 'stars') {
+    world.stars.stop()
+    world.ctrl.state.pitch = 0
+    tracesAt = -Infinity
+  }
+  if (woodsGame.value === 'leafboats') world.leafboats.stop()
+  world.play?.[woodsGame.value]?.stop()
+  woodsGame.value = null
+  woodsHud.value = null
+  keys.clear()
+}
+
+const projected = new THREE.Vector3()
+/** A direction in the sky to a pixel on the stars' overlay. */
+function projectToOverlay(dir) {
+  projected.set(dir[0], dir[1], dir[2]).multiplyScalar(400).add(camera.position).project(camera)
+  const { w, h } = overlay.value
+  return {
+    x: ((projected.x + 1) / 2) * w,
+    y: ((1 - projected.y) / 2) * h,
+    visible: projected.z < 1 && Math.abs(projected.x) < 1.2 && Math.abs(projected.y) < 1.2,
+  }
+}
+
+function playStars(dt) {
+  const size = [overlay.value.w, overlay.value.h]
+  world.stars.update(dt, woodsInput, projectToOverlay, size)
+  const g = overlayEl.value?.getContext('2d')
+  if (g) world.stars.draw(g, projectToOverlay, size)
+}
+
+function onOverlayPointer(e, down) {
+  const rect = overlayEl.value.getBoundingClientRect()
+  const x = ((e.clientX - rect.left) / rect.width) * overlay.value.w
+  const y = ((e.clientY - rect.top) / rect.height) * overlay.value.h
+  const was = woodsInput.pointer?.down ?? false
+  woodsInput.pointer = { x, y, down: down === null ? was : down, tapped: down === true || woodsInput.pointer?.tapped }
+  if (down) {
+    audio.wake()
+    overlayEl.value.setPointerCapture?.(e.pointerId)
+  }
+}
+
+/** A round in the woods is over: into the journal, and tonight's best here. */
+async function finishWoods(game, place, { score, keepsake }) {
+  const result = recordRound(game, { day: day.value, score, keepsake }, journalStorage)
+  const tonight = place ? await bests.value.submit(game, place, score) : null
+  return { newBest: result.newBest && result.plays > 1, newToday: result.newToday, tonight }
+}
+
+/** Now and then, see what tonight's play has left: lines in the sky, the pool's warmth. */
+function lookForTraces() {
+  if (time - tracesAt < 120) return
+  tracesAt = time
+  const t = traces.value
+  const view = world.view
+  t.list('stars', 'knoll').then((list) => {
+    const counts = new Map()
+    for (const { data } of list) {
+      const lines = data?.line ? [[...data.line, data.count ?? 1]] : (data?.lines ?? []).map((l) => [...l, 1])
+      for (const [a, b, n] of lines) {
+        const k = a < b ? `${a}-${b}` : `${b}-${a}`
+        counts.set(k, (counts.get(k) ?? 0) + n)
+      }
+    }
+    if (world?.view === view) view.sky.setLines([...counts].map(([k, count]) => ({ a: +k.split('-')[0], b: +k.split('-')[1], count })))
+  })
+  t.tally('fireflyjar', 'clearing_1').then((n) => (warmth = Math.max(0, Math.min(1, (n ?? 0) / 300))))
+}
+
+/** How bright the northern lights are from where you stand: only on an aurora night, after dark, near
+ * a clearing that has them (Northlight Heath). */
+function auroraNow(st) {
+  if (!world.auroraTonight) return 0
+  const dark = 1 - smoothstep(0.08, 0.35, light.day)
+  if (dark <= 0) return 0
+  let near = 0
+  for (const c of world.woods.clearings) {
+    if (!themeOf(c.id).aurora) continue
+    near = Math.max(near, 1 - smoothstep(c.r, c.r + 35, Math.hypot(st.x - c.x, st.z - c.z)))
+  }
+  return dark * near
+}
+
+/** The arcade sent you: go to the game's spot (and to night, if it needs the dark). */
+function carryTo(id) {
+  const { ctrl, layout, woods } = world
+  const st = ctrl.state
+  const put = (x, z, yaw) => Object.assign(st, { x, z, yaw, pitch: 0 })
+  if (id === 'stars') {
+    put(layout.summit.x + 0.6, layout.summit.z + 0.6, 0)
+    setMoment('midnight')
+    bannerFor(SUMMIT_NAME, 'carried here from the arcade, at midnight', 4000)
+  } else if (id === 'leafboats') {
+    const b = woods.bridges.find((br) => br.kind === 'bridge')
+    if (b) put(b.x, b.z, b.angle)
+    bannerFor('A footbridge', 'carried here from the arcade', 4000)
+  } else if (id === 'skipping') {
+    for (let k = 0; k < 64; k += 1) {
+      const land = landingAt(layout.shore, woods.stream, (k / 64) * Math.PI * 2 - Math.PI)
+      if (layout.shore.at(land.stand.x, land.stand.z).kind !== 'sand') continue
+      put(land.stand.x, land.stand.z, land.stand.yaw + Math.PI) // facing the water
+      break
+    }
+    bannerFor('A sandy beach', 'carried here from the arcade', 4000)
+  } else if (SITE_FOR_PLAY[id]) {
+    const site = layout.sites.find((s) => s.kind === SITE_FOR_PLAY[id])
+    if (site) {
+      put(site.x - 2, site.z - 2, Math.atan2(2, 2))
+      setMoment('dusk')
+      bannerFor(site.name, 'carried here from the arcade, at dusk', 4000)
+    }
+  } else if (id === 'steppingstones') {
+    const b = woods.bridges.find((br) => br.kind === 'stones')
+    if (b) {
+      const back = b.span / 2 + 1.6
+      put(b.x - Math.cos(b.angle) * back, b.z - Math.sin(b.angle) * back, b.angle)
+      bannerFor('The stepping stones', 'carried here from the arcade', 4000)
+    }
+  }
+}
+
+function stopSkipping() {
+  world.skipping.stop()
+  skipHud.value = { active: false, state: world.skipping.hud }
+}
+
+/** A thrown stone has settled: into the journal, and tonight's best on this beach. */
+async function finishSkip({ score, keepsake }) {
+  const place = skipPlace
+  const result = recordRound('skipping', { day: day.value, score, keepsake }, journalStorage)
+  const tonight = place ? await bests.value.submit('skipping', place, score) : null
+  return { newBest: result.newBest && result.plays > 1, newToday: result.newToday, tonight, best: journalFor('skipping', day.value, journalStorage).best?.score }
 }
 
 // ---------------------------------------------------------------- chat
@@ -712,9 +1405,79 @@ function toggleMap() {
   if (mapOpen.value) nextTick(() => mapView?.resize())
 }
 
+/** Typing something (in the panel, or the tools), so the keys aren't for walking. */
+const isTyping = () => ['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && !['checkbox', 'range'].includes(document.activeElement.type)
+const WALKING = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
+
 function onKeyDown(e) {
-  if (document.activeElement === inputEl.value) return
   if (e.target instanceof HTMLElement && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return
+  if (cabinet.value || journalOpen.value) return // they have their own keys
+  if (woodsIntro.value) {
+    // a woods game's title screen: Space or Enter begins, Esc turns away
+    if (e.code === 'Space' || e.code === 'Enter') {
+      e.preventDefault()
+      if (!e.repeat) beginWoods()
+    } else if (e.code === 'Escape') woodsIntro.value = null
+    else if (e.code.startsWith('Arrow')) e.preventDefault()
+    return
+  }
+  if (woodsGame.value) {
+    if (e.code === 'Escape') {
+      stopWoodsGame()
+      return
+    }
+    const dir = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down' }[e.code]
+    if (dir || e.code === 'Space') e.preventDefault()
+    if (dir) keys.add(e.code) // (held, for turning; you can't walk while playing)
+    if (e.repeat) return
+    if (dir) woodsInput.taps.add(dir)
+    if (e.code === 'Space') {
+      woodsInput.taps.add('button')
+      woodsInput.pressed = true
+    }
+    return
+  }
+  if (skipHud.value.active) {
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (!e.repeat) skipPressed = true
+      return
+    }
+    if (e.code === 'Escape') {
+      stopSkipping()
+      return
+    }
+  }
+  if (seated.value && !mapOpen.value) {
+    if (e.target instanceof HTMLButtonElement && (e.code === 'Space' || e.code === 'Enter')) return // the button's own
+    if (e.code === 'Escape') {
+      stand()
+      return
+    }
+    if (e.code === 'Space') {
+      e.preventDefault()
+      if (!e.repeat && clearingGame.value?.available && chatState.value.open) openGame(clearingGame.value)
+      return
+    }
+    if (e.code === 'Enter') {
+      e.preventDefault()
+      panel.value?.focus()
+      return
+    }
+    if (WALKING.has(e.code)) stand() // up, and off you go
+  }
+  if (e.code === 'Space' && !mapOpen.value && (gamePrompt.value?.available || here.value)) {
+    e.preventDefault()
+    if (e.repeat) return
+    if (gamePrompt.value?.available) openGame(gamePrompt.value)
+    else sit()
+    return
+  }
+  if (e.code === 'KeyJ' && !mapOpen.value) {
+    journalOpen.value = true
+    keys.clear()
+    return
+  }
   if (e.code === 'Tab' || e.code === 'KeyM') {
     e.preventDefault()
     toggleMap()
@@ -724,9 +1487,9 @@ function onKeyDown(e) {
     toggleMap()
     return
   }
-  if (e.code === 'Enter' && here.value) {
+  if (e.code === 'Enter' && here.value && !mapOpen.value) {
     e.preventDefault()
-    inputEl.value?.focus()
+    sit({ talk: true })
     return
   }
   if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code.startsWith('Page')) e.preventDefault()
@@ -738,6 +1501,26 @@ function onKeyUp(e) {
 }
 
 function onPointerDown(e) {
+  if (seated.value) {
+    panel.value?.blur() // (the view holds still while you're sitting)
+    return
+  }
+  if (WOODS_PLAY[woodsGame.value]) {
+    woodsInput.taps.add('button') // a tap: notice it, or hop
+    woodsInput.pressed = true
+    return
+  }
+  if (woodsGame.value === 'leafboats') {
+    // tap the left or right of the screen to puff (and, while choosing, to choose and drop)
+    const side = e.clientX < window.innerWidth / 2 ? 'left' : 'right'
+    woodsInput.taps.add(side)
+    if (woodsHud.value?.phase === 'pick' || woodsHud.value?.end) woodsInput.pressed = true
+    return
+  }
+  if (skipHud.value.active) {
+    skipPressed = true // a tap sets the meter
+    return
+  }
   if (e.pointerType === 'touch') {
     touch.id = e.pointerId
     touch.x = e.clientX
@@ -746,7 +1529,6 @@ function onPointerDown(e) {
   } else if (e.button === 0) {
     drag = { x: e.clientX, y: e.clientY }
   }
-  inputEl.value?.blur()
 }
 
 function onPointerMove(e) {
@@ -785,6 +1567,7 @@ onMounted(() => {
   resize()
   advanceSky(0)
   window.addEventListener('resize', resize)
+  window.addEventListener('pagehide', saveMemory)
   window.addEventListener('keydown', onKeyDown)
   window.addEventListener('keyup', onKeyUp)
   window.addEventListener('pointermove', onPointerMove)
@@ -802,6 +1585,9 @@ onMounted(() => {
       get company() {
         return company.value
       },
+      get map() {
+        return mapView
+      },
       camera,
       setMoment,
     }
@@ -810,6 +1596,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  saveMemory()
+  window.removeEventListener('pagehide', saveMemory)
   cancelAnimationFrame(raf)
   clearTimeout(bannerTimer)
   window.removeEventListener('resize', resize)
@@ -819,6 +1607,12 @@ onUnmounted(() => {
   window.removeEventListener('pointerup', onPointerUp)
   window.removeEventListener('pointercancel', onPointerUp)
   window.removeEventListener('blur', onBlur)
+  world?.skipping?.dispose()
+  world?.stars?.dispose()
+  world?.leafboats?.dispose()
+  Object.values(world?.play ?? {}).forEach((g) => g.dispose())
+  world?.traceView?.dispose()
+  audio.stopAll()
   world?.view.dispose()
   lowRes?.dispose()
   post?.material.dispose()
@@ -827,6 +1621,15 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.tw__overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  image-rendering: pixelated;
+  touch-action: none;
+  cursor: crosshair;
+}
 .tw {
   position: fixed;
   inset: 0;
@@ -974,6 +1777,13 @@ button[aria-pressed='true'] {
   text-shadow: 0 0 22px rgba(150, 110, 170, 0.9), 0 2px 4px #000;
   white-space: nowrap;
 }
+.tw__title--minor {
+  top: 24%;
+}
+.tw__title--minor .tw__title-name {
+  letter-spacing: 0.14em;
+  color: #e4ddf3;
+}
 .tw__title--small .tw__title-name {
   font-size: clamp(1.3rem, 3.2vw, 2rem);
 }
@@ -1039,32 +1849,43 @@ button[aria-pressed='true'] {
   cursor: pointer;
 }
 
-.tw__chat {
+.tw__compass {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+}
+.tw__foot {
   position: absolute;
   left: 50%;
-  bottom: 1rem;
+  bottom: 1.1rem;
   transform: translateX(-50%);
-  width: min(34rem, calc(100% - 2rem));
-  padding: 0.6rem 0.7rem 0.7rem;
-  border: 1px solid rgba(150, 160, 230, 0.25);
-  border-radius: 6px;
-  background: rgba(6, 8, 24, 0.72);
-  backdrop-filter: blur(3px);
+  width: min(34rem, calc(100% - 13rem));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.55rem;
+  pointer-events: none;
 }
-.chat-enter-active,
-.chat-leave-active {
-  transition: opacity 0.6s ease, transform 0.6s ease;
+.tw__foot > button {
+  pointer-events: auto;
 }
-.chat-enter-from,
-.chat-leave-to {
+.tw__strip {
+  width: 100%;
+  text-align: center;
+  text-shadow: 0 1px 4px #000, 0 0 8px #000;
+  font-size: 0.92rem;
+}
+.tw__strip p {
+  margin: 0.12rem 0;
+  overflow-wrap: anywhere;
+}
+.panel-enter-active,
+.panel-leave-active {
+  transition: opacity 0.5s ease;
+}
+.panel-enter-from,
+.panel-leave-to {
   opacity: 0;
-  transform: translate(-50%, 10px);
-}
-.tw__log {
-  max-height: 9.5rem;
-  overflow-y: auto;
-  margin-bottom: 0.5rem;
-  scrollbar-width: thin;
 }
 .tw__quiet {
   margin: 0.2rem 0;
@@ -1072,26 +1893,31 @@ button[aria-pressed='true'] {
   color: #8f95c4;
   font-size: 0.88rem;
 }
-.tw__line {
-  margin: 0.15rem 0;
-  font-size: 0.92rem;
-  user-select: text;
-}
 .tw__who {
   margin-right: 0.45rem;
   font-weight: bold;
 }
-.tw__who--button {
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-weight: bold;
-  font-size: inherit;
+.tw__play {
+  padding: 0.45rem 1rem;
+  border: 1px solid #5a3d1f;
+  border-radius: 999px;
+  background: radial-gradient(ellipse at 40% 30%, #eedfbb 0%, #dcc595 100%);
+  color: #2b1a10;
+  font-style: italic;
+  font-size: 0.92rem;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5);
   cursor: pointer;
 }
-.tw__who--button:hover {
-  text-decoration: underline dotted;
+.tw__play kbd {
+  color: #5a3d1f;
+  border-color: rgba(90, 61, 31, 0.4);
+  margin-right: 0.3rem;
+}
+.tw__play--off {
+  background: rgba(8, 10, 28, 0.75);
+  color: #a7acd0;
+  border-color: rgba(150, 160, 230, 0.28);
+  cursor: default;
 }
 .tw__notice {
   position: absolute;
@@ -1109,18 +1935,6 @@ button[aria-pressed='true'] {
   text-align: center;
   pointer-events: none;
 }
-.tw__say input:disabled {
-  opacity: 0.6;
-}
-.tw__say {
-  display: flex;
-  gap: 0.4rem;
-}
-.tw__say input {
-  flex: 1;
-  min-width: 0;
-}
-
 .tw__tools {
   position: absolute;
   top: 3.6rem;
@@ -1210,6 +2024,26 @@ button[aria-pressed='true'] {
 }
 
 @media (max-width: 720px) {
+  .tw__hud-buttons {
+    gap: 0.3rem;
+  }
+  .tw__hud-buttons :deep(button) {
+    padding: 0.3rem 0.5rem;
+  }
+  .tw__hud h1 {
+    font-size: 0.95rem;
+  }
+  .tw__compass {
+    top: 3.4rem; /* under the buttons, clear of the title */
+    right: 1rem;
+    bottom: auto;
+    left: auto;
+    width: 3.6rem;
+    height: 3.6rem;
+  }
+  .tw__foot {
+    width: calc(100% - 1.5rem);
+  }
   .tw__wide,
   .tw__hud kbd {
     display: none;

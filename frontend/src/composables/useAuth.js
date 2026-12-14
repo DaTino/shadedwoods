@@ -21,9 +21,17 @@ export function useAuth() {
     return !!session.value
   }
 
-  async function login(credentials) {
-    const { email, password } = credentials
+  async function login({ email, password }) {
     await apiClient.login(email, password)
+    await goIn()
+  }
+
+  async function signup({ email, password, invite }) {
+    await apiClient.signup(email, password, invite)
+    await goIn()
+  }
+
+  async function goIn() {
     session.value = await apiClient.getMe()
     router.push({ name: 'woods' })
   }
@@ -34,7 +42,7 @@ export function useAuth() {
     router.push({ name: 'login' })
   }
 
-  return { session, checkSession, login, logout }
+  return { session, checkSession, login, signup, logout }
 }
 
 export function useSession() {

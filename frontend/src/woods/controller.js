@@ -1,7 +1,8 @@
 /**
  * Free roaming, Doom style: turn and walk anywhere between the trees. Trunks and props push you
  * aside (you slide along them), the stream can only be crossed on a bridge or stepping stones,
- * and the woods' edge holds you in. Pure JS: no Three.js, so it's testable in Node.
+ * and the lake round the island holds you in: you can walk the beaches to the water's edge.
+ * Pure JS: no Three.js, so it's testable in Node.
  *
  * yaw 0 faces east (+x); positive yaw turns right (towards +z, south).
  */
@@ -20,6 +21,8 @@ export function createController(woods, layout, { padding = 30, start } = {}) {
   const stream = woods.stream.points
   const streamCum = cumulative(stream)
   const bound = { lo: -padding + 3, hi: woods.size + padding - 3 }
+  const shore = layout.shore
+  let obstacles = [] // things that come and go (boats on the shore): [{x, z, r}]
 
   const first = woods.clearings[0]
   const state = {
@@ -52,7 +55,7 @@ export function createController(woods, layout, { padding = 30, start } = {}) {
 
   function pushOutOfSolids(x, z) {
     for (let pass = 0; pass < 2; pass += 1) {
-      for (const s of solids.query([x, z], 4)) {
+      for (const s of [...solids.query([x, z], 4), ...obstacles]) {
         const dx = x - s.x
         const dz = z - s.z
         const d = Math.hypot(dx, dz)
@@ -68,7 +71,9 @@ export function createController(woods, layout, { padding = 30, start } = {}) {
   }
 
   function free(x, z) {
-    return x >= bound.lo && x <= bound.hi && z >= bound.lo && z <= bound.hi && !wet(x, z)
+    if (x < bound.lo || x > bound.hi || z < bound.lo || z > bound.hi) return false
+    if (shore && !shore.walkable(x, z)) return false // the lake
+    return !wet(x, z)
   }
 
   function tryMove(dx, dz) {
@@ -113,6 +118,11 @@ export function createController(woods, layout, { padding = 30, start } = {}) {
 
     turnBy(radians) {
       state.yaw += radians
+    },
+
+    /** Replace the moving obstacles (e.g. the boats pulled up on the shore). */
+    setObstacles(list) {
+      obstacles = list
     },
 
     lookBy(radians) {

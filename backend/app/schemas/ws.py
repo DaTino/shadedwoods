@@ -5,6 +5,13 @@ from pydantic import BaseModel, Field, TypeAdapter
 
 
 # ---- Client -> Server ----
+class WsAuth(BaseModel):
+    """The first message on every connection: who you are. Sent here, not in the address, because
+    servers and proxies write addresses to their logs."""
+    type: Literal["auth"] = "auth"
+    token: str = Field(min_length=1, max_length=4096)
+
+
 class WsJoin(BaseModel):
     type: Literal["join"] = "join"
     # The 2.5D woods client: gets a welcome (woods seed, resume token) and clearing occupancy.
@@ -29,6 +36,15 @@ class WsArrive(BaseModel):
     room_id: str = Field(min_length=1, max_length=64)
 
 
+class WsGame(BaseModel):
+    """A game played together in a clearing: open it (play, or watch until the next round), close
+    it, or move your lantern."""
+    type: Literal["game"] = "game"
+    game: Literal["runebreak"]
+    action: Literal["open", "close", "paddle"]
+    angle: float | None = Field(default=None, ge=-10, le=10)
+
+
 class WsSay(BaseModel):
     type: Literal["say"] = "say"
     text: str
@@ -46,9 +62,9 @@ class WsUnblock(BaseModel):
 
 
 ClientMessage = TypeAdapter(
-    Annotated[Union[WsJoin, WsMove, WsDepart, WsArrive, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
+    Annotated[Union[WsJoin, WsMove, WsDepart, WsArrive, WsGame, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
 )
-CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "say", "block", "unblock"}
+CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "game", "say", "block", "unblock"}
 
 
 # ---- Server -> Client ----
@@ -79,8 +95,17 @@ def room_snapshot(
     return out
 
 
-def welcome(shade_id: str, name: str, woods_seed: str, resume_token: str, rooms: dict[str, int]) -> dict:
-    """First word to a woods client: who you are tonight, which woods, and where people are gathered."""
+def welcome(
+    shade_id: str,
+    name: str,
+    woods_seed: str,
+    resume_token: str,
+    rooms: dict[str, int],
+    my_boat: dict | None = None,
+    all_boats: list[dict] | None = None,
+) -> dict:
+    """First word to a woods client: who you are tonight, which woods, where you landed (your boat),
+    whose boats are on the shore, and where people are gathered."""
     return {
         "type": "welcome",
         "my_shade_id": shade_id,
@@ -88,7 +113,14 @@ def welcome(shade_id: str, name: str, woods_seed: str, resume_token: str, rooms:
         "woods_seed": woods_seed,
         "resume_token": resume_token,
         "occupancy": rooms,
+        "my_boat": my_boat,
+        "boats": all_boats or [],
     }
+
+
+def boats(all_boats: list[dict]) -> dict:
+    """Every boat on the island's shore: [{id, bearing}]. Anonymous: nothing ties a boat to a shade."""
+    return {"type": "boats", "boats": all_boats}
 
 
 def departed(from_room_id: str | None) -> dict:

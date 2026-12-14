@@ -28,6 +28,28 @@ export function minTravelSeconds(a, b) {
 }
 
 /**
+ * The least time the server will accept between landing at a bearing (radians round the island)
+ * and walking into a clearing ({col, row}). Mirrors woods_service.min_travel_from_shore: the boat is
+ * somewhere along that bearing between the deepest bay and the longest point.
+ */
+export function minTravelFromShore(bearing, cell, cfg = DEFAULTS, reach = { inner: 34, outer: 46 }) {
+  const size = cfg.grid * cfg.cell
+  const half = size / 2
+  const ux = Math.cos(bearing)
+  const uz = Math.sin(bearing)
+  const toEdge = half / Math.max(Math.abs(ux), Math.abs(uz))
+  const bx = (cell.col + 0.5) * cfg.cell
+  const bz = (cell.row + 0.5) * cfg.cell
+  let nearest = Infinity
+  for (let t = Math.max(0, toEdge - reach.inner); t <= toEdge + reach.outer * Math.SQRT2; t += 1) {
+    const dx = Math.max(0, Math.abs(half + ux * t - bx) - cfg.clearingJitter)
+    const dz = Math.max(0, Math.abs(half + uz * t - bz) - cfg.clearingJitter)
+    nearest = Math.min(nearest, Math.hypot(dx, dz))
+  }
+  return (Math.max(0, nearest - cfg.clearingRadius[1]) / RUN_SPEED) * TRAVEL_SLACK
+}
+
+/**
  * Keeps the server's idea of where you are in step with where you're standing: tells it when you
  * walk out of a clearing and into another, one request at a time, and backs off when it says no.
  *

@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import { generateWoods } from './generator.js'
+import { CLEARING_POOL, ROOMS } from './rooms.js'
 import { closestPoint, cumulative, dist, polylineIntersections } from './geometry.js'
 
 const SEEDS = Array.from({ length: 120 }, (_, i) => `seed-${i}`)
@@ -31,16 +32,24 @@ describe('generateWoods', () => {
     const a = generateWoods('2026-10-20')
     const b = generateWoods('2026-10-21')
     assert.notDeepEqual(a.edges, b.edges)
-    // ...but the clearings keep their names and grid places
+    // each day's nine come from the pool, one in every cell of the grid
+    for (const w of [a, b]) {
+      assert.equal(w.clearings.length, 9)
+      assert.deepEqual(new Set(w.clearings.map((c) => `${c.col},${c.row}`)).size, 9)
+      for (const c of w.clearings) assert.ok(CLEARING_POOL.some((r) => r.id === c.id && r.name === c.name))
+    }
+    // ...and given the same nine, they keep their names and grid places
+    const c = generateWoods('2026-10-21', { rooms: ROOMS })
+    const d = generateWoods('2026-10-22', { rooms: ROOMS })
     assert.deepEqual(
-      a.clearings.map((c) => [c.id, c.name, c.col, c.row]),
-      b.clearings.map((c) => [c.id, c.name, c.col, c.row]),
+      c.clearings.map((x) => [x.id, x.name, x.col, x.row]),
+      d.clearings.map((x) => [x.id, x.name, x.col, x.row]),
     )
   })
 
   it('connects every clearing to every other', () => {
     for (const [seed, woods] of woodsBySeed) {
-      assert.equal(reachableFrom(woods, 'clearing_1').size, 9, `seed ${seed}`)
+      assert.equal(reachableFrom(woods, woods.clearings[0].id).size, 9, `seed ${seed}`)
     }
   })
 

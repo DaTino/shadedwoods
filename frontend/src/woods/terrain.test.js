@@ -24,14 +24,15 @@ describe('terrain', () => {
       assert.ok(d > hill.r, 'hill sits on the stream')
     })
 
-    it(`${seed}: keeps glades level (and sinks the hollows)`, () => {
+    it(`${seed}: keeps glades level (and sinks the hollows, and raises the ridges)`, () => {
       for (const c of woods.clearings) {
         const centre = terrain.height(c.x, c.z)
         for (let a = 0; a < Math.PI * 2; a += Math.PI / 4) {
           const edge = terrain.height(c.x + Math.cos(a) * c.r * 0.6, c.z + Math.sin(a) * c.r * 0.6)
-          const hollow = CLEARING_THEMES[c.id].hollow
-          if (hollow) assert.ok(edge > centre, `${c.id} isn't a hollow`)
-          else assert.ok(Math.abs(edge - centre) < 0.6, `${c.id} is uneven (${(edge - centre).toFixed(2)})`)
+          const hollow = CLEARING_THEMES[c.id].hollow > 0 ? terrain.hollowOf(c.id) : CLEARING_THEMES[c.id].hollow
+          if (hollow > 0.3) assert.ok(edge > centre, `${c.id} isn't a hollow`)
+          else if (hollow < 0) assert.ok(edge < centre, `${c.id} isn't raised`)
+          else if (!hollow) assert.ok(Math.abs(edge - centre) < 0.6, `${c.id} is uneven (${(edge - centre).toFixed(2)})`)
         }
       }
     })
