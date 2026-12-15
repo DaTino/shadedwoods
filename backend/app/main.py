@@ -26,8 +26,6 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Create DB tables and clear stale presence on startup; close DB and Redis on shutdown."""
-    if problems := settings.problems():
-        raise RuntimeError("Not ready to be hosted: " + "; ".join(problems) + ". See docs/hosting.md.")
     if settings.secret_key == DEFAULT_SECRET_KEY:
         logger.warning("SECRET_KEY is the built-in default; set a real one outside local dev.")
     await init_db()

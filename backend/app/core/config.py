@@ -3,13 +3,32 @@ from typing import Literal
 
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-from sqlalchemy.engine import make_url
+from redis.asyncio.connection import parse_url as parse_redis_url
+from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import ArgumentError
 
 DEFAULT_SECRET_KEY = "change-me-in-production"
 # Keys that appear in this repository: fine on your own machine, worthless anywhere else.
 PUBLIC_SECRET_KEYS = {DEFAULT_SECRET_KEY, "dev-secret-change-in-production"}
 MIN_SECRET_KEY_LENGTH = 32
 MIN_INVITE_CODE_LENGTH = 8
+
+
+def _postgres_address(value: str) -> URL | None:
+    """The address, if it's one we can use."""
+    try:
+        url = make_url(value)
+    except (ArgumentError, ValueError):
+        return None
+    return url if url.get_backend_name() in ("postgres", "postgresql") else None
+
+
+def _is_redis_address(value: str) -> bool:
+    try:
+        parse_redis_url(value)
+    except ValueError:
+        return False
+    return "://" in value  # without it ("redis:6379"), the library would quietly use localhost
 
 
 class Settings(BaseSettings):
@@ -45,7 +64,9 @@ class Settings(BaseSettings):
     @classmethod
     def _async_database_url(cls, value: str) -> str:
         """Hosts hand out postgres:// addresses; SQLAlchemy needs to be told to use asyncpg."""
-        url = make_url(value)
+        url = _postgres_address(value)
+        if url is None:
+            return value  # problems() says so
         if url.drivername in ("postgres", "postgresql"):
             url = url.set(drivername="postgresql+asyncpg")
         query = dict(url.query)
@@ -68,10 +89,21 @@ class Settings(BaseSettings):
         return bool(self.invite_code)
 
     def problems(self) -> list[str]:
-        """What must be put right before this can face the internet (never quoting a value)."""
-        if not self.production:
-            return []
+        """What must be put right before this can start (never quoting a value)."""
         out = []
+        for name, kind, usable in (
+            ("DATABASE_URL", "Postgres", _postgres_address(self.database_url) is not None),
+            ("REDIS_URL", "Redis", _is_redis_address(self.redis_url)),
+        ):
+            if self.production and name.lower() not in self.model_fields_set:
+                out.append(f"{name} must be set, to the address of your {kind}")
+            elif not usable:
+                out.append(
+                    f"{name} is empty or isn't a {kind} address (if it points at another service, "
+                    "check that the service exists and is called that, then set it again)"
+                )
+        if not self.production:
+            return out
         if self.secret_key in PUBLIC_SECRET_KEYS or len(self.secret_key) < MIN_SECRET_KEY_LENGTH:
             out.append(f"SECRET_KEY must be your own random text, at least {MIN_SECRET_KEY_LENGTH} characters")
         if len(self.invite_code) < MIN_INVITE_CODE_LENGTH:
@@ -79,4 +111,13 @@ class Settings(BaseSettings):
         return out
 
 
-settings = Settings()
+def load_settings() -> Settings:
+    """Read the settings, or stop with a plain list of what's wrong with them."""
+    loaded = Settings()
+    if problems := loaded.problems():
+        lines = "".join(f"\n  - {problem}" for problem in problems)
+        raise SystemExit(f"Shaded Woods can't start until these settings are put right:{lines}\nSee docs/hosting.md.")
+    return loaded
+
+
+settings = load_settings()
