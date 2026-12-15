@@ -61,8 +61,31 @@ Each connection gets a fresh ephemeral `shade_id` and generated name (e.g. "Pale
 
 The gateway binds each shade to its account in Redis (`shade_account:{shade_id}`, server-only, never sent to clients). The binding is refreshed with presence and lingers 200 s after disconnect, matching the chat buffer, so a shade can still be acted on after it walks off.
 
-- **Block** (`block` over the WebSocket): the blocked person's messages, live and in `recent_messages`, stop reaching this connection. The block is held by account, so it still applies if they reconnect under a new shade. It lives only as long as the blocker's connection (clients re-send their blocks after reconnecting) and is never stored. The blocked shade isn't told and still appears in presence.
-- **Report** (`POST /api/v1/reports`, Bearer auth): body `{shade_id, room_id, reason}`, where `reason` is a conduct category: `spam`, `sexual`, `harassment`, `following` or `threats`. The reporter must have a shade in `room_id`. The `reports` table stores only the reporter and reported account ids, room, reason, timestamp, and an excerpt of the reported shade's own recent lines in that room (up to 10, `{text, ts}`). Returns `201 {id, created_at}`, or `200` with the earlier report if the same person reported the same account in the last 10 minutes. Errors: `401` unauthenticated, `400` reporting yourself, `404` shade gone or never here, `409` reporter not in that clearing, `422` unknown reason, `429` over 10 reports per hour.
+- **Block** (`block` over the WebSocket): the blocked person's messages, live and in `recent_messages`, stop reaching this connection. The block is held by account, so it still applies if they reconnect under a new shade. It lives only as long as the blocker's connection (clients re-send their blocks after reconnecting) and is never stored. The blocked shade isn't told and still appears in presence. Out on the road the two of them stop seeing each other altogether, both ways (see below).
+- **Report** (`POST /api/v1/reports`, Bearer auth): body `{shade_id, room_id, reason}`, where `reason` is a conduct category: `spam`, `sexual`, `harassment`, `following` or `threats`. The reporter must have a shade in `room_id`, or, with `room_id` `"road"`, have met the reported shade close by on the road in the last 10 minutes (no excerpt then: nothing but set greetings is said out there). The `reports` table stores only the reporter and reported account ids, room, reason, timestamp, and an excerpt of the reported shade's own recent lines in that room (up to 10, `{text, ts}`). Returns `201 {id, created_at}`, or `200` with the earlier report if the same person reported the same account in the last 10 minutes. Errors: `401` unauthenticated, `400` reporting yourself, `404` shade gone or never here, `409` reporter not in that clearing, `422` unknown reason, `429` over 10 reports per hour.
+
+## The road (woods clients)
+
+Out of the clearings, raised lanterns see each other. `app/ws/road.py` holds the rules; `frontend/src/woods/road.js` mirrors the numbers.
+
+Client → server:
+
+| type | fields | |
+|------|--------|---|
+| `where` | `x`, `z`, `edge` | Where you're walking, about 5 times a second while on the road (only when you've moved, or every 2 s). `edge`: you're by a glade's mouth. Never answered. The first report of a walk must be reachable from where it began (the glade you left, or your beach) in the time since; after that nobody moves faster than running (a report too far ahead is pulled back). |
+| `lantern` | `raised` | Lowering is immediate; raising again waits 10 s. Answered with `lantern`. |
+| `greet` | `phrase` (0–5), optional `room_id` | One of the set greetings (0 wave, 1 good morning/afternoon/evening, 2 over here, 3 follow me, 4 come and sit at a clearing, 5 safe wandering), to every raised lantern within 30 units. One every 3 s. Only the invitation (4) names a clearing, and only one of today's. Refused (`greet_refused`, `greet_too_soon`) in a clearing, with your lantern down, or too soon. |
+
+Server → client:
+
+| type | fields |
+|------|--------|
+| `welcome` | now also `lantern{raised, relight_in}` |
+| `lantern` | `raised`, `relight_in` (seconds before a lowered lantern can be raised) |
+| `road` | `near[{shade_id, name, x, z}]` (other raised lanterns within 300 units, if yours is raised), `far[{x, z}]` (faint lights: everyone else on the road 34–140 units away, 2.5 s late, jittered ±4, hidden by a glade's mouth, in random order). 5 times a second while there's something to see, and once when there's nothing left. |
+| `greeting` | `shade_id`, `name`, `phrase`, optional `room_id`. The client words it; nothing typed is ever said on the road. |
+
+Positions live only in the connection's memory, overwritten each time and dropped when the shade walks into a clearing or leaves: never stored, never logged. A lowered lantern stays lowered through a dropped connection (it's in the resume record). Blocks hide two people from each other on the road both ways.
 
 ## Presence
 

@@ -16,7 +16,7 @@
       </button>
       <button v-else type="button" class="shade-menu__item" @click="emit('block')">
         Block
-        <span class="shade-menu__hint">Their words won't reach you</span>
+        <span class="shade-menu__hint">{{ onRoad ? "You won't see each other on the road" : "Their words won't reach you" }}</span>
       </button>
       <button type="button" class="shade-menu__item" @click="step = 'report'">
         Report…
@@ -32,7 +32,7 @@
           {{ r.label }}
         </label>
       </fieldset>
-      <p class="shade-menu__note">Reports are about conduct, not opinions. What they said here recently is included.</p>
+      <p class="shade-menu__note">Reports are about conduct, not opinions.{{ onRoad ? '' : ' What they said here recently is included.' }}</p>
       <div class="shade-menu__buttons">
         <button type="button" class="shade-menu__secondary" @click="step = 'actions'">Back</button>
         <button type="submit" class="shade-menu__primary" :disabled="!reason">Send report</button>
@@ -50,6 +50,8 @@ const props = defineProps({
   anchor: { type: Object, required: true }, // viewport rect of what was clicked
   trigger: { type: Object, default: null }, // the clicked element: focus returns to it on Escape
   isBlocked: { type: Boolean, default: false },
+  /** Met out on the road, not in a clearing: blocking hides you from each other there. */
+  onRoad: { type: Boolean, default: false },
 })
 const emit = defineEmits(['close', 'block', 'unblock', 'report'])
 

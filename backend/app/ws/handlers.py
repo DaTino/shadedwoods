@@ -21,7 +21,7 @@ from app.schemas.ws import (
     unblocked,
     welcome,
 )
-from app.ws import games
+from app.ws import games, road
 from app.ws import state as ws_state
 
 MOVE_COOLDOWN_SECONDS = 2
@@ -114,6 +114,8 @@ async def _welcome(ws: WebSocket, conn: ws_state.ConnState) -> None:
             await woods_service.occupancy(),
             my_boat=conn.get("boat"),
             all_boats=_all_boats(),
+            lantern_raised=conn["lantern"],
+            relight_in=road.relight_in(conn),
         )
     )
 
@@ -176,6 +178,7 @@ async def _enter(conn: ws_state.ConnState, room_id: str, ws: WebSocket) -> None:
     """Put the shade in a clearing, show it the clearing, and tell everyone there."""
     await presence_service.enter_room(conn["shade_id"], conn["name"], room_id)
     ws_state.set_room(conn["connection_id"], room_id)
+    road.leave_road(conn)
     conn["trip"] = None
     conn["entered_at"] = _now()
     presence = await _send_snapshot(ws, conn)
@@ -213,6 +216,7 @@ async def handle_join(
     room_id: str | None = None
     trip: dict | None = None
     landing: float | None = None
+    restored: dict | None = None
     if woods:
         restored = await woods_service.take_resume(resume, account_id) if resume else None
         landing = restored["landing"] if restored else None
@@ -236,6 +240,9 @@ async def handle_join(
     conn = ws_state.register(connection_id, shade_id, name, account_id, None, ws)
     conn["woods"] = woods
     conn["resume_token"] = resume_token
+    if restored and restored.get("lantern") is False:  # it stays lowered (and waits to relight) after a drop
+        conn["lantern"] = False
+        conn["lowered_at"] = road._now()
     if woods:
         conn["boat"] = {"id": secrets.token_hex(4), "bearing": round(landing, 4)}
         await _welcome(ws, conn)
@@ -260,6 +267,7 @@ async def handle_depart(connection_id: str, ws: WebSocket) -> None:
     games.leave(connection_id)
     await presence_service.leave_room(conn["shade_id"], from_room_id)
     ws_state.set_room(connection_id, None)
+    road.leave_road(conn)
     conn["trip"] = {"from": from_room_id, "at": _now()}
     conn["entered_at"] = None
     await ws.send_json(departed(from_room_id))
@@ -400,7 +408,7 @@ async def handle_disconnect(connection_id: str, shade_id: str) -> None:
         trip = conn["trip"] or {}
         landing = (conn.get("boat") or {}).get("bearing")
         await woods_service.save_resume(
-            conn["resume_token"], conn["account_id"], room_id, trip.get("from"), trip.get("at"), landing
+            conn["resume_token"], conn["account_id"], room_id, trip.get("from"), trip.get("at"), landing, conn["lantern"]
         )
     if conn and conn.get("boat"):
         await _boats_changed()  # its boat leaves with it

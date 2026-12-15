@@ -34,12 +34,25 @@
       <p v-if="notice" :key="notice.id" class="tw__notice" role="alert">{{ notice.text }}</p>
     </Transition>
 
+    <Transition name="fade">
+      <p v-if="tip && !notice" :key="tip.id" class="tw__tip" role="status">{{ tip.text }}</p>
+    </Transition>
+
     <header class="tw__hud">
       <div>
         <h1>The twilight woods</h1>
         <p>{{ here ? here.name : atSummit ? summitName : myName ? `You are ${myName}` : '' }}</p>
       </div>
       <div class="tw__hud-buttons">
+        <button
+          type="button"
+          class="tw__lantern"
+          :aria-pressed="lanternState.raised"
+          :title="lanternState.raised ? 'Others on the road can see you. Lower it to walk unseen.' : 'No one on the road can see you, nor you them.'"
+          @click="toggleLantern"
+        >
+          {{ lanternState.raised ? 'Lantern raised' : lanternState.relightIn > 0 ? `Lantern lowered · ${Math.ceil(lanternState.relightIn)}` : 'Lantern lowered' }} <kbd>L</kbd>
+        </button>
         <button type="button" :aria-pressed="mapOpen" @click="toggleMap">Map <kbd>Tab</kbd></button>
         <button type="button" :aria-pressed="toolsOpen" @click="toolsOpen = !toolsOpen">Tools</button>
         <button type="button" :aria-pressed="journalOpen" @click="journalOpen = !journalOpen">Journal <kbd>J</kbd></button>
@@ -125,13 +138,28 @@
       <p v-else class="tw__muted">Today's woods: {{ seed }}. They regrow at midnight.</p>
     </aside>
 
-    <p v-if="!here && !mapOpen && !gamePrompt && !skipHud.active && !woodsGame" class="tw__hint">
-      <span class="tw__wide">W/S walk · A/D turn · Q/E sidestep · Shift run · drag or R/F to look up and down · Tab map · J journal</span>
+    <p v-if="!here && !mapOpen && !gamePrompt && !skipHud.active && !woodsGame && !greetOpen && !someoneNear && !roadSaid.length" class="tw__hint">
+      <span class="tw__wide">W/S walk · A/D turn · Q/E sidestep · Shift run · drag or R/F to look up and down · Tab map · J journal · L lantern · Enter greet</span>
       <span class="tw__narrow">Left side: drag to walk · right side: drag to look</span>
     </p>
 
     <!-- on your feet: what's being said here, and what you can do, one above the other -->
     <div v-if="!seated && !mapOpen && !cabinet && !skipHud.active && !woodsGame && !woodsIntro" class="tw__foot">
+      <!-- out on the road: greetings from those you pass, and your own -->
+      <div v-if="!here && roadSaid.length" class="tw__strip" role="log" aria-live="polite" aria-label="Greetings on the road">
+        <p v-for="g in roadSaid" :key="g.id">
+          <span class="tw__who" :style="{ color: g.color }">{{ g.name }}</span><span v-if="g.text">{{ g.text }}</span><span v-else class="tw__quiet">waves.</span>
+        </p>
+      </div>
+      <div v-if="!here && greetOpen" class="tw__greet" role="group" aria-label="Greet">
+        <template v-if="lanternState.raised">
+          <button v-for="g in greetChoices" :key="g.phrase" type="button" @click="pickGreeting(g)"><kbd>{{ g.phrase + 1 }}</kbd> {{ g.label }}</button>
+        </template>
+        <p v-else class="tw__quiet">Raise your lantern to greet anyone.</p>
+      </div>
+      <button v-else-if="!here && someoneNear" type="button" class="tw__play" @click="openGreetings">
+        <kbd>Enter</kbd> Greet
+      </button>
       <Transition name="fade">
         <div v-if="here && (lastSaid.length || !chatState.open)" class="tw__strip" role="log" aria-live="polite" aria-label="Talk in this clearing">
           <p v-for="m in lastSaid" :key="m.id" :style="{ opacity: m.opacity }">
@@ -198,6 +226,7 @@ import { chooseHill, createTerrain } from './terrain.js'
 import { lightingFor, moonPhaseName, momentsOf, PLACES, raDecToVector, skyAt, toWorld } from './sky/astro.js'
 import starData from './sky/stars.json'
 import { DEPART_MARGIN } from './travel.js'
+import { GREETINGS, greetingLabel, greetingWords, INVITE, nearestKnown } from './road.js'
 import Cabinet from './games/Cabinet.vue'
 import Journal from './games/Journal.vue'
 import SkippingHud from './games/SkippingHud.vue'
@@ -282,6 +311,17 @@ const dither = ref(true)
 const visibility = ref(1)
 const draft = ref('')
 const company = shallowRef(null)
+// out on the road: your lantern, and the set greetings
+const tip = ref(null) // {id, text}: a word about your lantern
+const greetOpen = ref(false)
+const greetChoices = ref([]) // [{phrase, label, roomId}] worked out when the row opens
+const roadHeard = ref([]) // [{id, name, color, text, at}]: greetings given and received
+const someoneNear = ref(false) // a raised lantern close enough to greet
+const lanternTick = ref(0) // (the demo's lantern isn't reactive: nudge whatever shows it)
+let tipTimer = null
+let tipSeq = 0
+let roadSeq = 0
+let lastNear = 0
 // the small games
 const cabinet = shallowRef(null) // {key, game, place, extra}
 const journalOpen = ref(false)
@@ -348,6 +388,11 @@ const visibleLog = computed(() =>
 const chatState = computed(() => company.value?.chat(here.value?.id) ?? { open: false, note: null })
 /** The last few things said, for those passing through. */
 const lastSaid = computed(() => visibleLog.value.slice(-3))
+/** Your lantern: {raised, relightIn}, looked at afresh each second (for the relighting count). */
+const lanternState = computed(() => (now.value && lanternTick.value >= 0 && company.value?.lantern?.()) || { raised: true, relightIn: 0 })
+const ROAD_SAID_MS = 6000
+/** Greetings on the road, for a few seconds: [{id, name, color, text}] (text null for a wave). */
+const roadSaid = computed(() => roadHeard.value.filter((g) => now.value - g.at < ROAD_SAID_MS).slice(-2))
 /** Who else is in this clearing (looked at afresh each second, with the clock). */
 const people = computed(() => (now.value && company.value?.people(here.value?.id)) || [])
 // the server turned down something you said: give it back to edit
@@ -471,10 +516,15 @@ function build() {
   recallMemory()
   const map = mapView
   setTimeout(() => map === mapView && map.prepare(), 1500) // ink the sheet before you first open it
+  // how a greeting on the road is worded here: by the time of day, and today's clearing names
+  world.speak = (phrase, roomId) => greetingWords(phrase, { hour: new Date(skyClock).getHours(), clearing: woods.clearings.find((c) => c.id === roomId)?.name })
   here.value = null
   camY = null
   clearLabels()
+  company.value?.dispose?.()
   company.value = props.makeCompany(world)
+  greetOpen.value = false
+  roadHeard.value = []
   world.skipping = createSkipping({
     scene: view.scene,
     terrain,
@@ -507,7 +557,11 @@ function build() {
     nextTick(() => carryTo(props.play))
     return
   }
-  if (props.landing != null && !props.spawn) bannerFor('The Twilight Woods', 'you have come ashore on the island', 5600)
+  if (props.landing != null && !props.spawn) {
+    bannerFor('The Twilight Woods', 'you have come ashore on the island', 5600)
+    const narrow = window.matchMedia('(max-width: 720px)').matches
+    setTimeout(() => showTip(`Your lantern is raised: others on the road can see you. ${narrow ? 'Tap Lantern' : 'Press L'} to lower it.`, 9000), 6000)
+  }
 }
 
 watch(
@@ -804,7 +858,7 @@ function updateDynamic() {
   for (const s of crowd.spirits) {
     const at = crowd.placeOf(s, gather)
     if (!at || s.fade <= 0) continue
-    dyn.add('spirit', at.x, H(at.x, at.z) + at.y - 0.35, at.z, 0.75, { tint: hexTint(s.color), opacity: s.fade })
+    dyn.add('spirit', at.x, H(at.x, at.z) + at.y - 0.35, at.z, 0.75 * (1 + 0.35 * (s.glow || 0)), { tint: hexTint(s.color), opacity: s.fade })
   }
   // and you, once you've sat down, where the others see you
   const me = seatBlend > 0 ? crowd.me(here.value?.id) : null
@@ -852,6 +906,8 @@ function hexTint(hex) {
   return tintCache.get(hex)
 }
 
+const ROAD_LANTERN = [1.25, 0.95, 0.6] // a lantern carried on the road: warm, like the Left Lantern
+
 function updateLights(dt) {
   const { layout, ctrl, terrain } = world
   const L = uniforms.uLights.value
@@ -859,8 +915,10 @@ function updateLights(dt) {
   const R = uniforms.uReflectLights.value
   const st = ctrl.state
   const night = 1 - light.day * 0.8
-  L[0].set(st.x, terrain.height(st.x, st.z) + 1.3, st.z, 8)
-  C[0].setRGB(0.18 * night, 0.22 * night, 0.3 * night) // your own faint spirit-light
+  const lowered = !lanternState.value.raised
+  L[0].set(st.x, terrain.height(st.x, st.z) + 1.3, st.z, lowered ? 4.5 : 8)
+  const own = lowered ? 0.55 : 1 // lowered, it's barely an ember
+  C[0].setRGB(0.18 * night * own, 0.22 * night * own, 0.3 * night * own) // your own faint spirit-light
   const lanterns = []
   layout.hearths.forEach((h, i) => {
     const theme = themeOf(h.clearing)
@@ -875,12 +933,24 @@ function updateLights(dt) {
     C[i + 1].setRGB(c[0] * k, c[1] * k, c[2] * k)
     if (h.focal.startsWith('lantern') || h.focal.endsWith('fire')) lanterns.push({ h, y, d: Math.hypot(h.x - st.x, h.z - st.z) })
   })
-  // the minor places that glow (a left lantern, a shrine's candle), nearest first, in the lights left over
+  // the minor places that glow (a left lantern, a shrine's candle) and the lanterns of others out on
+  // the road, nearest first, in the lights left over
   const free = MAX_LIGHTS - 1 - layout.hearths.length
   const lit = layout.sites
     .filter((site) => site.light)
-    .map((site) => ({ site, d: Math.hypot(site.x - st.x, site.z - st.z) }))
-    .sort((a, b) => a.d - b.d)
+    .map((site) => {
+      const flicker = 0.9 + 0.1 * Math.sin(time * 8.3 + site.x) * Math.sin(time * 4.9 + site.z)
+      return { x: site.x, y: 1, z: site.z, radius: site.light.radius, color: site.light.color, k: flicker * (1 - light.day * 0.7) }
+    })
+  for (const s of company.value.spirits) {
+    if (!s.road || s.fade <= 0) continue
+    const at = company.value.placeOf(s, world.gather)
+    if (!at) continue
+    const glow = s.glow || 0
+    lit.push({ x: at.x, y: at.y, z: at.z, radius: 6 + glow * 5, color: ROAD_LANTERN, k: s.fade * (1 + glow * 0.8) * (1 - light.day * 0.7) })
+  }
+  for (const l of lit) l.d = Math.hypot(l.x - st.x, l.z - st.z)
+  lit.sort((a, b) => a.d - b.d)
   for (let i = 0; i < free; i += 1) {
     const slot = 1 + layout.hearths.length + i
     const l = lit[i]
@@ -889,11 +959,8 @@ function updateLights(dt) {
       C[slot].setRGB(0, 0, 0)
       continue
     }
-    const { site } = l
-    const flicker = 0.9 + 0.1 * Math.sin(time * 8.3 + site.x) * Math.sin(time * 4.9 + site.z)
-    const k = flicker * (1 - light.day * 0.7)
-    L[slot].set(site.x, terrain.height(site.x, site.z) + 1, site.z, site.light.radius)
-    C[slot].setRGB(site.light.color[0] * k, site.light.color[1] * k, site.light.color[2] * k)
+    L[slot].set(l.x, terrain.height(l.x, l.z) + l.y, l.z, l.radius)
+    C[slot].setRGB(l.color[0] * l.k, l.color[1] * l.k, l.color[2] * l.k)
   }
   lanterns.sort((a, b) => a.d - b.d)
   R.forEach((r, i) => {
@@ -1063,6 +1130,10 @@ function frame(t) {
   world.view.sky.setAurora(auroraNow(st))
 
   company.value.update(dt, here.value, { x: st.x, z: st.z })
+  if (t - lastNear > 250) {
+    lastNear = t
+    someoneNear.value = !here.value && !!company.value.nearby?.({ x: st.x, z: st.z }) && lanternState.value.raised
+  }
   frameDt = dt
   updateDynamic()
   lookForTraces()
@@ -1398,6 +1469,71 @@ function say() {
   if (company.value.say(text)) draft.value = ''
 }
 
+// ---------------------------------------------------------------- the road: your lantern, and greetings
+
+const LANTERN_TIPS = {
+  raised: 'Your lantern is raised: others on the road can see you, and you them.',
+  lowered: 'Your lantern is lowered: no one on the road can see you, nor you them.',
+  relighting: 'Your lantern takes a moment to relight.',
+}
+
+function showTip(text, ms = 4500) {
+  if (tipTimer) clearTimeout(tipTimer)
+  tipSeq += 1
+  const id = tipSeq
+  tip.value = { id, text }
+  tipTimer = setTimeout(() => tip.value?.id === id && (tip.value = null), ms)
+}
+
+function toggleLantern() {
+  const crowd = company.value
+  if (!crowd?.lantern) return
+  const { raised, relightIn } = crowd.lantern()
+  if (!raised && relightIn > 0) {
+    showTip(`${LANTERN_TIPS.relighting} (${Math.ceil(relightIn)} s)`, 2500)
+    return
+  }
+  if (crowd.setLantern(!raised)) showTip(raised ? LANTERN_TIPS.lowered : LANTERN_TIPS.raised)
+  if (raised) greetOpen.value = false
+  lanternTick.value += 1
+}
+
+/** The greetings row, worded for now and here: the invitation names the nearest clearing you know. */
+function openGreetings() {
+  const st = world.ctrl.state
+  const invite = nearestKnown(world.woods.clearings, world.discovered, { x: st.x, z: st.z })
+  const context = { hour: new Date(skyClock).getHours(), clearing: invite?.name }
+  greetChoices.value = GREETINGS.map((_, phrase) => ({ phrase, label: greetingLabel(phrase, context), roomId: phrase === INVITE ? invite?.id : undefined }))
+  greetOpen.value = true
+}
+
+function hearOnTheRoad(name, color, text) {
+  roadSeq += 1
+  roadHeard.value = [...roadHeard.value.filter((g) => Date.now() - g.at < ROAD_SAID_MS), { id: roadSeq, name, color, text, at: Date.now() }]
+}
+
+function pickGreeting(choice) {
+  greetOpen.value = false
+  if (!lanternState.value.raised) {
+    showTip('Raise your lantern to greet anyone.', 2500)
+    return
+  }
+  if (!company.value.greet(choice.phrase, choice.roomId)) return // (a breath between greetings)
+  const words = choice.phrase === 0 ? null : choice.label
+  hearOnTheRoad(props.myName ? `${props.myName} (you)` : 'You', '#ecfff3', words)
+}
+
+// someone near you on the road greeted you
+watch(
+  () => company.value?.onGreeting?.value,
+  (g) => {
+    if (!g) return
+    const s = company.value.spirits.find((x) => x.shadeId ? x.shadeId === g.shadeId : x.name === g.name)
+    hearOnTheRoad(g.name, s?.color ?? '#ecfff3', g.words)
+  },
+)
+watch(here, (h) => h && (greetOpen.value = false))
+
 // ---------------------------------------------------------------- input
 
 function toggleMap() {
@@ -1466,6 +1602,24 @@ function onKeyDown(e) {
     }
     if (WALKING.has(e.code)) stand() // up, and off you go
   }
+  if (e.code === 'KeyL' && !mapOpen.value) {
+    if (!e.repeat) toggleLantern()
+    return
+  }
+  if (greetOpen.value && !mapOpen.value) {
+    // the greetings row: a number picks one (and you keep walking); Enter or Esc puts it away
+    const n = /^(Digit|Numpad)([1-9])$/.exec(e.code)?.[2]
+    if (n) {
+      const choice = greetChoices.value[Number(n) - 1]
+      if (choice && !e.repeat) pickGreeting(choice)
+      return
+    }
+    if (e.code === 'Escape' || e.code === 'Enter') {
+      e.preventDefault()
+      greetOpen.value = false
+      return
+    }
+  }
   if (e.code === 'Space' && !mapOpen.value && (gamePrompt.value?.available || here.value)) {
     e.preventDefault()
     if (e.repeat) return
@@ -1490,6 +1644,11 @@ function onKeyDown(e) {
   if (e.code === 'Enter' && here.value && !mapOpen.value) {
     e.preventDefault()
     sit({ talk: true })
+    return
+  }
+  if (e.code === 'Enter' && !here.value && !mapOpen.value) {
+    e.preventDefault()
+    if (!e.repeat) openGreetings()
     return
   }
   if (e.code.startsWith('Arrow') || e.code === 'Space' || e.code.startsWith('Page')) e.preventDefault()
@@ -1600,6 +1759,8 @@ onUnmounted(() => {
   window.removeEventListener('pagehide', saveMemory)
   cancelAnimationFrame(raf)
   clearTimeout(bannerTimer)
+  clearTimeout(tipTimer)
+  company.value?.dispose?.()
   window.removeEventListener('resize', resize)
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('keyup', onKeyUp)
@@ -2000,6 +2161,41 @@ button[aria-pressed='true'] {
   color: #8f95c4;
 }
 
+.tw__tip {
+  position: absolute;
+  top: 4.2rem;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(90%, 30rem);
+  margin: 0;
+  padding: 0.4rem 1rem;
+  border: 1px solid rgba(255, 194, 107, 0.35);
+  border-radius: 999px;
+  background: rgba(16, 12, 24, 0.82);
+  color: #f6e2bf;
+  font-size: 0.88rem;
+  font-style: italic;
+  text-align: center;
+  pointer-events: none;
+}
+.tw__lantern[aria-pressed='false'] {
+  color: #8f95c4;
+}
+.tw__greet {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem;
+  pointer-events: auto;
+}
+.tw__greet button {
+  padding: 0.35rem 0.8rem;
+  border-radius: 999px;
+  font-style: italic;
+}
+.tw__greet kbd {
+  margin-right: 0.25rem;
+}
 .tw__hint {
   position: absolute;
   bottom: 0.8rem;

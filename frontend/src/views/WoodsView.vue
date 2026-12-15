@@ -27,6 +27,7 @@
       :anchor="menu.anchor"
       :trigger="menu.trigger"
       :is-blocked="menu.shade_id in blocked"
+      :on-road="!room"
       @close="closeMenu"
       @block="onBlock"
       @unblock="onUnblock"

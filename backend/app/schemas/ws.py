@@ -45,6 +45,29 @@ class WsGame(BaseModel):
     angle: float | None = Field(default=None, ge=-10, le=10)
 
 
+class WsWhere(BaseModel):
+    """Where you're walking, out on the road (woods clients, a few times a second). Kept in memory only.
+    edge: you're near a glade's mouth (so your faint, distant light is hidden)."""
+    type: Literal["where"] = "where"
+    x: float = Field(ge=-250, le=700, allow_inf_nan=False)
+    z: float = Field(ge=-250, le=700, allow_inf_nan=False)
+    edge: bool = False
+
+
+class WsLantern(BaseModel):
+    """Raise your lantern (others on the road can see you, and you them) or lower it (no one can)."""
+    type: Literal["lantern"] = "lantern"
+    raised: bool
+
+
+class WsGreet(BaseModel):
+    """One of the road's few set greetings (see app.ws.road.GREETINGS), to whoever's near. room_id: the
+    clearing an invitation names."""
+    type: Literal["greet"] = "greet"
+    phrase: int = Field(ge=0, le=5)
+    room_id: str | None = Field(default=None, max_length=64)
+
+
 class WsSay(BaseModel):
     type: Literal["say"] = "say"
     text: str
@@ -62,9 +85,12 @@ class WsUnblock(BaseModel):
 
 
 ClientMessage = TypeAdapter(
-    Annotated[Union[WsJoin, WsMove, WsDepart, WsArrive, WsGame, WsSay, WsBlock, WsUnblock], Field(discriminator="type")]
+    Annotated[
+        Union[WsJoin, WsMove, WsDepart, WsArrive, WsWhere, WsLantern, WsGreet, WsGame, WsSay, WsBlock, WsUnblock],
+        Field(discriminator="type"),
+    ]
 )
-CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "game", "say", "block", "unblock"}
+CLIENT_MESSAGE_TYPES = {"join", "move", "depart", "arrive", "where", "lantern", "greet", "game", "say", "block", "unblock"}
 
 
 # ---- Server -> Client ----
@@ -103,9 +129,11 @@ def welcome(
     rooms: dict[str, int],
     my_boat: dict | None = None,
     all_boats: list[dict] | None = None,
+    lantern_raised: bool = True,
+    relight_in: float = 0.0,
 ) -> dict:
     """First word to a woods client: who you are tonight, which woods, where you landed (your boat),
-    whose boats are on the shore, and where people are gathered."""
+    whose boats are on the shore, where people are gathered, and whether your lantern is raised."""
     return {
         "type": "welcome",
         "my_shade_id": shade_id,
@@ -115,6 +143,7 @@ def welcome(
         "occupancy": rooms,
         "my_boat": my_boat,
         "boats": all_boats or [],
+        "lantern": {"raised": lantern_raised, "relight_in": round(max(0.0, relight_in), 1)},
     }
 
 
@@ -131,6 +160,26 @@ def departed(from_room_id: str | None) -> dict:
 def occupancy(rooms: dict[str, int]) -> dict:
     """How many shades are in each clearing (batched; counts only)."""
     return {"type": "occupancy", "rooms": rooms}
+
+
+def lantern(raised: bool, relight_in: float = 0.0) -> dict:
+    """Your lantern: raised or not, and (lowered) how long before you can raise it again."""
+    return {"type": "lantern", "raised": raised, "relight_in": round(max(0.0, relight_in), 1)}
+
+
+def road(near: list[dict], far: list[dict]) -> dict:
+    """Who you can see out on the road, a few times a second.
+    near: [{shade_id, name, x, z}] other raised lanterns (yours is raised too).
+    far: [{x, z}] faint, unnamed lights in the distance: delayed, jittered, in no fixed order."""
+    return {"type": "road", "near": near, "far": far}
+
+
+def greeting(shade_id: str, name: str, phrase: int, room_id: str | None = None) -> dict:
+    """Someone near you on the road greeted you: a set phrase (the client words it), never free text."""
+    out: dict[str, Any] = {"type": "greeting", "shade_id": shade_id, "name": name, "phrase": phrase}
+    if room_id:
+        out["room_id"] = room_id
+    return out
 
 
 def presence_update(presence: list[dict]) -> dict:
