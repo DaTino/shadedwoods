@@ -33,7 +33,7 @@ and art, never move.
 | How do you move? | **Free roam** between the trees; paths are the easy routes, not rails. | Wandering should feel free. Trunks, water and the woods' edge are the only limits. |
 | What happens at a clearing? | **Chat happens in the 3D clearing**, around a campfire. No mode switch, no exits. | Clearings are points of interest you may gather at if you wish; walking in or out *is* joining or leaving. |
 | Same woods for everyone? | **Shared, reshuffles daily.** Seed = the date (plus a server secret). | Shared lore and directions, but exploration doesn't go stale. |
-| Can you see others on the paths? | **Only as faint distant lights**, fuzzed by the server. | The woods feel inhabited without letting anyone watch where someone went (see §7). |
+| Can you see others on the paths? | ~~Only as faint distant lights.~~ **Yes, by lantern** (§13, "The road"): raised lanterns see each other, named, anywhere on the road; a lowered lantern sees no one up close and isn't seen. Everyone else is a faint distant light, fuzzed by the server. Talk out there is a few set greetings. | Revised for the first playtest: friends wanted to see each other on the paths. The lantern keeps it a choice, and both ways, so no one can watch while hidden (see §7). Real conversations stay in the clearings. |
 | First deliverable | **This design + a playable prototype.** | Feel it before touching the app. |
 
 ## 3. The experience
@@ -169,8 +169,11 @@ What gets better:
 
 - **Travel time is a natural hop limit.** The 2 s cooldown becomes "you physically have to walk
   there." Chasing someone across the woods takes as long as walking it, and the server checks.
-- **Nobody sees your route.** Others only see you leave a clearing and, later, arrive somewhere.
-  With several routes between most clearings, "which way did they go?" has no answer.
+- **Nobody sees your route unless you let them.** With your lantern lowered, others only see you
+  leave a clearing and, later, arrive somewhere. With several routes between most clearings, "which
+  way did they go?" has no answer. With it raised (the default since the first playtest, §13 "The
+  road"), other raised lanterns can see where you walk, and you them: it's mutual, so nobody can
+  watch unseen, and lowering it loses anyone at once (it then takes 10 s to raise again).
 - **The woods shift daily**, so habitual routes (and anyone memorising them) reset.
 - **No location history.** Trip state is `{from, at, seed}` in memory. Coarse positions for lights
   are overwritten every 2 s and never persisted (in line with "Must NOT store continuous location
@@ -530,14 +533,32 @@ A reconnect with `join {woods: true, resume}` puts you back there with the walk'
 running. Tokens are random, single-use, and only work for the same account. A new connection is
 still a new shade with a new name, as before.
 
+**The road.** Out of the clearings you carry a lantern (`backend/app/ws/road.py`, `woods/road.js`;
+protocol in `backend/README.md`):
+
+- **Raised** (how everyone starts, with a note on landing): every other raised lantern on the road sees
+  you, named, and you them, within 300 units (the knoll by day; fog hides them sooner). Their light
+  is warm and lights the ground round them; names show within 24 units, and clicking one blocks or
+  reports, as in a clearing.
+- **Lowered** (L, or the Lantern button): nobody sees you up close and you see nobody up close; your
+  own light shrinks to an ember. It goes out at once but takes 10 s to raise again, so nobody can
+  flicker in and out at someone. It stays lowered through a dropped connection.
+- **Everyone** on the road also shows to those who can't see them properly as a faint, unnamed light
+  34–140 units away, 2.5 s late, jittered and hidden by a glade's mouth (the §7 rules, now real).
+- **Greetings, not talk.** Enter opens six set greetings, picked by number while you keep walking:
+  a wave (the lantern swings and brightens, no words), good morning/afternoon/evening, over here,
+  follow me, come and sit at the nearest clearing you know, safe wandering. One every 3 s, to raised
+  lanterns within 30 units. They show over the lantern and in a line at the foot of the screen.
+- **Clearings are unchanged**: walking in, the firelight shows you to everyone there, lantern or not.
+- **Blocks** hide two people from each other on the road, both ways. **Reports** from the road are
+  allowed for 10 minutes after meeting someone close by.
+- **Positions** are reported about 5 times a second while on the road, kept in memory only, and
+  checked: a walk has to start where it could have, and nobody moves faster than running.
+
 **Not done yet:**
 
-- **Distant lights of real travellers** (`where` / `wisps`, §6–7). Only the offline demo has them.
-  The live woods show company only in clearings.
 - **Hidden tabs.** A browser pauses a hidden tab's rendering, so a hidden tab doesn't report walking.
-  You stay wherever you were until you come back, which is harmless.
-- **Reports from the paths.** Block and report work on shades in your clearing. Once you've walked
-  out, the menu closes.
+  You (and, to others, your lantern) stay wherever you were until you come back, which is harmless.
 
 ## Trying the prototypes
 

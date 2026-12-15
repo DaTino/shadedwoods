@@ -21,7 +21,7 @@ COPY --from=page /page/dist ./page
 RUN useradd --system woods
 USER woods
 
-# production: won't start without a real SECRET_KEY and INVITE_CODE
+# production: won't start without real settings (docs/hosting.md), and lists what's wrong with them
 ENV APP_ENV=production STATIC_DIR=/app/page PORT=8000
 EXPOSE 8000
 

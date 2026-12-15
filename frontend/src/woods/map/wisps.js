@@ -100,10 +100,11 @@ export function createWispSim(net, seed, count = 10, rules = WISP_RULES, { linge
     return t * t * (3 - 2 * t)
   }
 
-  /** What a shade at `viewer` gets to see: [{x, z, alpha}], already filtered and fuzzed. */
-  function visibleFrom(viewer) {
+  /** What a shade at `viewer` gets to see: [{x, z, alpha}], already filtered and fuzzed. skip(npc): leave one out. */
+  function visibleFrom(viewer, skip = null) {
     const out = []
     for (const npc of npcs) {
+      if (skip?.(npc)) continue
       const sample = npc.history.find((h) => h.t >= time - rules.lagSeconds)
       if (!sample?.travelling) continue
       const x = sample.x + rules.jitter * npc.nx(npc.phase + time * 0.35)

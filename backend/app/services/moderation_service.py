@@ -115,6 +115,7 @@ async def file_report(
     shade_id: str,
     reason: str,
     room_messages: list[dict],
+    met_on_road: bool | None = None,
 ) -> tuple[Report, bool]:
     """Record a report about shade_id in room_id. Returns (report, created).
 
@@ -122,18 +123,29 @@ async def file_report(
     spoken there recently. room_messages is the room's recent buffer; only the reported shade's
     own lines are kept as the excerpt. A repeat report about the same person within
     REPORT_DEDUPE_WINDOW returns the earlier one instead of filing another.
-    """
-    present = [p["shade_id"] for p in await presence_service.get_presence(room_id)]
-    accounts = await get_shade_accounts(list(dict.fromkeys([*present, shade_id])))
-    if not any(accounts.get(sid) == reporter_account_id for sid in present):
-        raise ReportRejected("not_here", "You can only report shades in the clearing you're in.")
 
-    reported_account_id = accounts.get(shade_id)
-    excerpt = [
-        {"text": m["text"], "ts": m["ts"]} for m in room_messages if m.get("shade_id") == shade_id
-    ][-REPORT_EXCERPT_MAX_MESSAGES:]
-    if reported_account_id is None or (shade_id not in present and not excerpt):
-        raise ReportRejected("shade_not_found", "That shade has already drifted away.")
+    met_on_road: a report from the road (not a clearing) says whether the reporter met the shade close
+    by out there lately. Nothing is said on the road but set greetings, so there's no excerpt.
+    """
+    if met_on_road is not None:
+        if not met_on_road:
+            raise ReportRejected("not_here", "You can only report shades you've met on the road just now.")
+        reported_account_id = (await get_shade_accounts([shade_id])).get(shade_id)
+        excerpt: list[dict] = []
+        if reported_account_id is None:
+            raise ReportRejected("shade_not_found", "That shade has already drifted away.")
+    else:
+        present = [p["shade_id"] for p in await presence_service.get_presence(room_id)]
+        accounts = await get_shade_accounts(list(dict.fromkeys([*present, shade_id])))
+        if not any(accounts.get(sid) == reporter_account_id for sid in present):
+            raise ReportRejected("not_here", "You can only report shades in the clearing you're in.")
+
+        reported_account_id = accounts.get(shade_id)
+        excerpt = [
+            {"text": m["text"], "ts": m["ts"]} for m in room_messages if m.get("shade_id") == shade_id
+        ][-REPORT_EXCERPT_MAX_MESSAGES:]
+        if reported_account_id is None or (shade_id not in present and not excerpt):
+            raise ReportRejected("shade_not_found", "That shade has already drifted away.")
     if reported_account_id == reporter_account_id:
         raise ReportRejected("self_report", "You can't report yourself.")
 

@@ -21,6 +21,9 @@ const occupancy = ref({}) // clearing id -> how many shades are there (batched b
 const refusal = ref(null) // { seq, code, room_id, retry_after }: the server turned an arrival away
 const myBoat = ref(null) // { id, bearing }: where we landed on the shore
 const boats = ref([]) // [{ id, bearing }]: every boat on the shore, ours included
+// Out on the road (woods): your lantern, and who you can see.
+const lantern = ref({ raised: true, relightAt: 0 }) // relightAt: Date.now() ms when a lowered lantern can be raised
+const road = ref({ near: [], far: [] }) // near: [{shade_id, name, x, z}] raised lanterns; far: [{x, z}] faint lights
 
 const canMove = computed(
   () => status.value === 'open' && !!room.value && !moving.value && !coolingDown.value && !transitionState.value,
@@ -57,6 +60,13 @@ let resumeToken = null // lets a dropped connection pick up where its shade was
 let refusalSeq = 0
 const REFUSAL_CODES = new Set(['too_soon', 'clearing_full', 'not_travelling', 'arrive_blocked'])
 const gameListeners = new Set() // games played together in a clearing (Runebreak): state from the server
+const greetingListeners = new Set() // greetings from someone near you on the road
+let wantLowered = false // you lowered your lantern: keep it so after a reconnect, even a fresh one
+const EMPTY_ROAD = { near: [], far: [] }
+
+function applyLantern(state) {
+  lantern.value = { raised: !!state.raised, relightAt: Date.now() + (state.relight_in || 0) * 1000 }
+}
 
 function normalizeSnapshot(data) {
   return {
@@ -81,7 +91,10 @@ function applySnapshot(snap) {
 }
 
 function shadeName(shade_id) {
-  const known = presence.value.find((p) => p.shade_id === shade_id) || messages.value.find((m) => m.shade_id === shade_id)
+  const known =
+    presence.value.find((p) => p.shade_id === shade_id) ||
+    messages.value.find((m) => m.shade_id === shade_id) ||
+    road.value.near.find((p) => p.shade_id === shade_id)
   return known?.name || 'That shade'
 }
 
@@ -119,6 +132,7 @@ function handleRoomSnapshot(data) {
   const isNewRoom = room.value && data.room_id !== room.value.room_id
   finishMove()
   whereKnown.value = true
+  road.value = EMPTY_ROAD // in a clearing: the road's out of sight
   // In the woods you walk out of one clearing and into the next; there's no hop to animate.
   if (!isNewRoom || woodsMode) {
     applySnapshot(snap)
@@ -151,6 +165,17 @@ function handleServerMessage(data) {
       occupancy.value = data.occupancy || {}
       myBoat.value = data.my_boat || null
       boats.value = data.boats || []
+      if (data.lantern) applyLantern(data.lantern)
+      if (wantLowered && data.lantern?.raised) send({ type: 'lantern', raised: false })
+      break
+    case 'lantern':
+      applyLantern(data)
+      break
+    case 'road':
+      road.value = { near: data.near || [], far: data.far || [] }
+      break
+    case 'greeting':
+      greetingListeners.forEach((fn) => fn(data))
       break
     case 'boats':
       boats.value = data.boats || []
@@ -160,6 +185,7 @@ function handleServerMessage(data) {
       room.value = null
       presence.value = []
       messages.value = []
+      road.value = EMPTY_ROAD
       whereKnown.value = true
       break
     case 'occupancy':
@@ -184,7 +210,7 @@ function handleServerMessage(data) {
       if (resyncingBlocks.delete(data.shade_id)) break
       const name = blocked.value[data.shade_id] || shadeName(data.shade_id)
       blocked.value = { ...blocked.value, [data.shade_id]: name }
-      showNotice(`${name}'s words won't reach you now.`)
+      showNotice(room.value ? `${name}'s words won't reach you now.` : `You and ${name} won't see each other on the road now.`)
       break
     }
     case 'unblocked': {
@@ -275,6 +301,7 @@ function connect({ woods = false } = {}) {
     finishMove()
     pendingSays = []
     whereKnown.value = false
+    road.value = EMPTY_ROAD
     if (closingOnPurpose) return
     if (event.code === WS_CLOSE_UNAUTHORIZED) {
       status.value = 'unauthorized'
@@ -317,6 +344,9 @@ function disconnect() {
   refusal.value = null
   myBoat.value = null
   boats.value = []
+  lantern.value = { raised: true, relightAt: 0 }
+  road.value = EMPTY_ROAD
+  wantLowered = false
   woodsMode = false
   resumeToken = null
 }
@@ -359,6 +389,28 @@ function onGameState(fn) {
   return () => gameListeners.delete(fn)
 }
 
+/** Where you're walking, out on the road (woods). Returns false if not connected. */
+function sendWhere(x, z, edge) {
+  return send({ type: 'where', x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, edge: !!edge })
+}
+
+/** Raise or lower your lantern; the server answers with its state (raising may have to wait). */
+function sendLantern(raised) {
+  wantLowered = !raised
+  return send({ type: 'lantern', raised })
+}
+
+/** One of the road's set greetings (app.ws.road), to whoever's near. room_id: the clearing an invitation names. */
+function sendGreet(phrase, room_id) {
+  return send({ type: 'greet', phrase, ...(room_id ? { room_id } : {}) })
+}
+
+/** Listen for greetings from others on the road; returns a function that stops listening. */
+function onGreeting(fn) {
+  greetingListeners.add(fn)
+  return () => greetingListeners.delete(fn)
+}
+
 /** Say something in the current room. Returns false if not connected. */
 function sendSay(text) {
   if (!send({ type: 'say', text })) return false
@@ -377,11 +429,10 @@ function sendUnblock(shade_id) {
   if (!send({ type: 'unblock', shade_id })) showNotice(OFFLINE_NOTICE)
 }
 
-/** Report a shade's conduct in the clearing we're in. Resolves true once it's filed. */
+/** Report a shade's conduct in the clearing we're in, or one we've just met on the road. Resolves true once it's filed. */
 async function reportShade(shade_id, reason) {
-  if (!room.value) return false
   try {
-    await apiClient.submitReport({ shade_id, room_id: room.value.room_id, reason })
+    await apiClient.submitReport({ shade_id, room_id: room.value?.room_id ?? 'road', reason })
   } catch (e) {
     showNotice(e.message)
     return false
@@ -412,6 +463,12 @@ export function useRealtime() {
     boats,
     sendGame,
     onGameState,
+    lantern,
+    road,
+    sendWhere,
+    sendLantern,
+    sendGreet,
+    onGreeting,
     sendDepart,
     sendArrive,
     sendBlock,

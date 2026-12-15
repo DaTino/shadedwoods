@@ -115,6 +115,30 @@ def min_travel_from_shore(bearing: float, to_room_id: str) -> float:
     return walk / RUN_SPEED * TRAVEL_SLACK
 
 
+# A clearing grows anywhere within CLEARING_JITTER of its cell's centre, out to CLEARING_MAX_RADIUS.
+GLADE_REACH = CLEARING_JITTER * math.sqrt(2) + CLEARING_MAX_RADIUS + DEPART_MARGIN
+
+
+def distance_from_trip_start(trip_from: str | None, landing: float | None, x: float, z: float) -> float | None:
+    """How far (x, z) lies from anywhere a walk could have begun: the glade it left (wherever in its
+    cell the clearing grew today), or the beach along its boat's bearing. None if that isn't known."""
+    if trip_from:
+        cell = _cells().get(trip_from)
+        if cell is None:
+            return None
+        cx, cz = (cell[0] + 0.5) * CELL, (cell[1] + 0.5) * CELL
+        return max(0.0, math.hypot(x - cx, z - cz) - GLADE_REACH)
+    if landing is not None:
+        half = GRID * CELL / 2
+        ux, uz = math.cos(landing), math.sin(landing)
+        to_edge = half / max(abs(ux), abs(uz))
+        t0 = max(0.0, to_edge - SHORE_INNER)
+        t1 = to_edge + SHORE_OUTER * math.sqrt(2)
+        t = min(t1, max(t0, (x - half) * ux + (z - half) * uz))
+        return math.hypot(x - (half + ux * t), z - (half + uz * t))
+    return None
+
+
 async def occupancy() -> dict[str, int]:
     """How many shades are in each clearing (counts only: no names, no ids)."""
     return {room["id"]: await get_occupancy(room["id"]) for room in world_service.todays_rooms()}
@@ -141,6 +165,7 @@ async def save_resume(
     trip_from: str | None,
     trip_at: datetime | None,
     landing: float | None = None,
+    lantern: bool = True,
 ) -> None:
     redis = await get_redis()
     record = {
@@ -149,12 +174,13 @@ async def save_resume(
         "trip_from": trip_from,
         "trip_at": trip_at.isoformat() if trip_at else None,
         "landing": landing,
+        "lantern": lantern,
     }
     await redis.set(_resume_key(token), json.dumps(record), ex=RESUME_TTL_SECONDS)
 
 
 async def take_resume(token: str, account_id: str) -> dict | None:
-    """Use up a resume token. Returns {room_id, trip_from, trip_at, landing} if it's this account's, else None."""
+    """Use up a resume token. Returns {room_id, trip_from, trip_at, landing, lantern} if it's this account's, else None."""
     redis = await get_redis()
     async with redis.pipeline(transaction=True) as pipe:
         pipe.get(_resume_key(token))
@@ -174,4 +200,5 @@ async def take_resume(token: str, account_id: str) -> dict | None:
         "trip_from": record.get("trip_from"),
         "trip_at": datetime.fromisoformat(at) if at else None,
         "landing": record.get("landing"),
+        "lantern": record.get("lantern", True) is not False,
     }

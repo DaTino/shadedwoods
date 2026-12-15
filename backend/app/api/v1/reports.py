@@ -8,6 +8,7 @@ from app.models.account import Account
 from app.schemas.report import ReportCreate, ReportReceipt
 from app.services import moderation_service
 from app.services.chat_service import get_recent_messages
+from app.ws import road
 
 router = APIRouter(prefix="/reports", tags=["reports"])
 
@@ -26,7 +27,9 @@ async def submit_report(
     account: Account = Depends(get_current_account),
     db: AsyncSession = Depends(get_db),
 ):
-    """File a report about a shade in the reporter's clearing. 200 if it repeats a recent one."""
+    """File a report about a shade in the reporter's clearing, or one met on the road (room_id "road").
+    200 if it repeats a recent one."""
+    on_road = body.room_id == road.ROAD_ROOM_ID
     try:
         report, created = await moderation_service.file_report(
             db,
@@ -34,7 +37,8 @@ async def submit_report(
             room_id=body.room_id,
             shade_id=body.shade_id,
             reason=body.reason,
-            room_messages=await get_recent_messages(body.room_id),
+            room_messages=[] if on_road else await get_recent_messages(body.room_id),
+            met_on_road=road.met_recently(account.id, body.shade_id) if on_road else None,
         )
     except moderation_service.ReportRejected as rejected:
         raise HTTPException(status_code=_REJECTION_STATUS[rejected.code], detail=rejected.message)
