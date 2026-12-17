@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createScarecrow } from './scarecrow.js'
 import { createSteppingStones } from './steppingstones.js'
-import { createStillness } from './stillness.js'
+import { createStillness, STILL_FOR, TALE_LENGTH } from './stillness.js'
 
 const quiet = { play() {}, loop() {}, stopLoop() {}, chime() {}, glide() {}, hiss() {} }
 const terrain = { height: () => 0, streamLevels: Array(5).fill(-0.4) }
@@ -14,60 +14,48 @@ const dyn = () => ({ adds: 0, add() { this.adds += 1 } })
 const frames = (n, step) => { for (let i = 0; i < n; i += 1) step(i) }
 const settle = () => new Promise((r) => setTimeout(r, 0))
 
-test('Stillness: things come out of the woods, noticing them scores, and dusk ends it', async () => {
+test('Stillness: the animals come out while you wait, then the fireflies tell tonight’s tale to the end', async () => {
   const results = []
-  const game = createStillness({ terrain, woods, sound: quiet, finish: async (r) => results.push(r), rng: rand(5) })
+  const game = createStillness({ terrain, woods, sound: quiet, day: '2026-12-17', finish: async (r) => results.push(r), rng: rand(5) })
   game.start({ site: { x: 0, z: 0 } })
   assert.ok(game.view.at[0] > game.view.from[0], 'facing away from the path, into the woods')
   const d = dyn()
-  frames(30 * 80, () => {
-    const out = game.debug?.animals.some((a) => !a.hiding && !a.seen && a.t > 1 && a.t < a.stay)
-    game.update(1 / 30, { pressed: Boolean(out), taps: new Set(), held: {} }, d)
-  })
+  frames(30 * (STILL_FOR + TALE_LENGTH + 3), () => game.update(1 / 30, { pressed: false, taps: new Set(), held: {} }, d))
   await settle()
+  assert.ok(d.adds > 0, 'the animals were drawn while you waited')
   assert.equal(results.length, 1)
-  assert.ok(results[0].score > 0 && Object.values(results[0].keepsake.seen).some((n) => n > 0))
-  assert.ok(d.adds > 0, 'the animals were drawn')
+  assert.equal(results[0].keepsake.tales.length, 1)
   assert.ok(game.hud.end?.message)
 })
 
-test('Stillness: pressing at nothing sends everything back into hiding', () => {
+test('Stillness: turning your head sends everything back into hiding', () => {
   const game = createStillness({ terrain, woods, sound: quiet, finish: async () => {}, rng: rand(9) })
   game.start({ site: { x: 0, z: 0 } })
-  game.update(1 / 30, { pressed: true, taps: new Set(), held: {} }, dyn())
-  assert.ok(game.debug.hush > 0)
-  assert.match(game.hud.lines[0], /Nothing there/)
+  frames(30 * 8, () => game.update(1 / 30, { pressed: false, taps: new Set(), held: {} }, dyn()))
+  game.debug.beside = null // (no one beside you this time: turning is just turning)
+  game.update(1 / 30, { pressed: false, taps: new Set(), held: { left: true } }, dyn())
+  assert.ok(game.debug.hush > 0 && game.debug.still === 0)
+  assert.ok(game.debug.animals.every((a) => a.hiding))
 })
 
-test('Be the Scarecrow: facing the crows keeps them off; the ones you miss settle in the field', async () => {
+test('Be the Scarecrow: pale things come out of the trees; face them and shake, and they come apart; let three through and the night ends', async () => {
   const results = []
-  const game = createScarecrow({ terrain, sound: quiet, finish: async (r) => results.push(r), rng: rand(3) })
+  const game = createScarecrow({ terrain, sound: quiet, day: '2026-12-17', finish: async (r) => results.push(r), rng: rand(3) })
   game.start({ site: { x: 0, z: 0 }, yaw: 0 })
-  // turn toward the nearest crow still coming in, for a while; then stop watching
-  frames(30 * 120, (i) => {
+  // the first wave comes from in front: wait, and shake whenever one is near; then stop, and let them through
+  frames(30 * 240, (i) => {
     const r = game.debug
-    let held = {}
-    if (r && i < 30 * 40) {
-      const c = r.crows.filter((k) => k.state === 'coming').sort((a, b) => b.t / b.dur - a.t / a.dur)[0]
-      if (c) {
-        const a = Math.atan2(c.to.z - r.at.z, c.to.x - r.at.x)
-        const rel = ((((a - r.yaw + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)) - Math.PI
-        held = rel > 0.05 ? { right: true } : rel < -0.05 ? { left: true } : {}
-      }
-    }
-    game.update(1 / 30, { held }, dyn())
+    const near = r?.pale.some((a) => a.dist < 6)
+    game.update(1 / 30, { pressed: i < 30 * 30 && near, taps: new Set(), held: {} }, dyn())
   })
   await settle()
   assert.equal(results.length, 1)
-  assert.ok(results[0].keepsake.kept > 3, `kept ${results[0].keepsake.kept} off`)
-  game.stop()
-  // and after you step out, walking away, it watches you go
-  const d = dyn()
-  game.ambient(1 / 30, d, { x: 12, z: 0 })
-  assert.ok(d.adds > 0)
+  assert.ok(results[0].keepsake.scattered >= 3, `scattered ${results[0].keepsake.scattered}`)
+  assert.equal(results[0].keepsake.field, false)
+  assert.ok(game.debug.pale.length < 20)
 })
 
-test('Stepping Stones: hop when the next stone swings close, across and back; the stones go back after', async () => {
+test('Stepping Stones: hop when the next stone swings close, keeping your balance, across and back; the stones go back after', async () => {
   const results = []
   const stone = (x, z) => ({ position: { x, z }, rotation: { z: 0 } })
   const group = { position: { y: -0.4 }, children: [stone(-3, -0.25), stone(-1, 0.25), stone(1, -0.25), stone(3, 0.25)] }
@@ -79,10 +67,12 @@ test('Stepping Stones: hop when the next stone swings close, across and back; th
   frames(30 * 200, () => {
     const r = game.debug
     if (!r || r.hop || game.hud.phase !== 'play') return game.update(1 / 30, { pressed: false, taps: new Set() }, dyn())
-    // a careful hopper: only when the next one is close
+    // a careful hopper: keeping their balance, and hopping only when the next one is close (and not under)
     const lz = (k) => (k < 0 || k > 3 ? 0 : r.meshes[k].position.z)
-    const close = Math.abs(lz(r.at + r.dir) - lz(r.at)) < 0.5
-    game.update(1 / 30, { pressed: close, taps: new Set() }, dyn())
+    const next = r.at + r.dir
+    const close = Math.abs(lz(next) - lz(r.at)) < 0.5 && !(next >= 0 && next <= 3 && r.sink[next].phase !== 'up')
+    const held = r.lean > 0.12 ? { left: true } : r.lean < -0.12 ? { right: true } : {}
+    game.update(1 / 30, { pressed: close, taps: new Set(), held }, dyn())
   })
   await settle()
   assert.equal(results.length, 1)

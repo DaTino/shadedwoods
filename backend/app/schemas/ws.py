@@ -37,12 +37,14 @@ class WsArrive(BaseModel):
 
 
 class WsGame(BaseModel):
-    """A game played together in a clearing: open it (play, or watch until the next round), close
-    it, or move your lantern."""
+    """A game played together: open it (play, or watch until the next round), close it, or play:
+    move your lantern (Runebreak's paddle, by angle), hop to the next toadstool (Toadstool Hop, by dir)
+    or turn your thread (Foxfire, by dir)."""
     type: Literal["game"] = "game"
-    game: Literal["runebreak"]
-    action: Literal["open", "close", "paddle"]
+    game: Literal["runebreak", "toadstool", "foxfire"]
+    action: Literal["open", "close", "paddle", "hop", "turn"]
     angle: float | None = Field(default=None, ge=-10, le=10)
+    dir: Literal["up", "down", "left", "right"] | None = None
 
 
 class WsWhere(BaseModel):

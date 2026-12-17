@@ -1,6 +1,6 @@
 /**
- * Skipping Stones, played out in the woods themselves: on a sandy or shingle beach facing the lake,
- * or at the edge of Dimwater Reach's pool. Three taps make a throw (power, tilt, spin); then the
+ * Skipping Stones, played out in the woods themselves: on a sandy or shingle beach facing the lake.
+ * (Dimwater Reach's pool has Toadstool Hop now.) Three taps make a throw (power, tilt, spin); then the
  * stone skips across the real water, leaving rings, over floating leaves (bonus) and, some nights,
  * through a ring of lantern-light (double). Every throw counts toward your best and tonight's best
  * on this beach.
@@ -50,8 +50,6 @@ export function createSkipping(deps) {
   const lanternGeo = new THREE.RingGeometry(1.35, 1.65, 32).rotateX(-Math.PI / 2)
   const disposables = [ringGeo, leafGeo, lanternGeo]
   const ripples = [] // {mesh, t, life}
-  const dimwater = woods.clearings.find((c) => c.id === 'clearing_9')
-  const pond = dimwater && layout.ponds.find((p) => Math.hypot(p.x - dimwater.x, p.z - dimwater.z) < dimwater.r)
 
   const hud = reactive({ phase: 'off', power: 0, tilt: 0, taps: 0, skips: 0, score: 0, bonus: '', message: '', best: null, tonight: null })
   let spot = null
@@ -69,8 +67,6 @@ export function createSkipping(deps) {
 
   const center = woods.size / 2
   const waterAt = (x, z) => {
-    if (pond && Math.hypot(x - pond.x, z - pond.z) < pond.r) return terrain.pondLevel(pond)
-    if (spot?.kind === 'pond') return null // a pool is small: past its edge is land
     return terrain.height(x, z) < LAKE_LEVEL - 0.02 ? LAKE_LEVEL : null
   }
 
@@ -89,10 +85,10 @@ export function createSkipping(deps) {
     if (ring) group.remove(ring.mesh)
     ring = null
     const rng = makeRng(`${woods.seed}/skip/${spot.place}/${throwN}`)
-    const span = spot.kind === 'pond' ? [2, pond.r * 1.6] : [6, 26]
+    const span = [6, 26]
     for (let i = 0; i < 3; i += 1) {
       const d = rng.range(...span)
-      const side = rng.range(-1, 1) * (spot.kind === 'pond' ? 1 : 3)
+      const side = rng.range(-1, 1) * 3
       const x = spot.x + Math.cos(spot.heading) * d - Math.sin(spot.heading) * side
       const z = spot.z + Math.sin(spot.heading) * d + Math.cos(spot.heading) * side
       const level = waterAt(x, z)
@@ -180,12 +176,6 @@ export function createSkipping(deps) {
     spotAt(x, z, yaw) {
       const hx = Math.cos(yaw)
       const hz = Math.sin(yaw)
-      if (pond) {
-        const d = Math.hypot(x - pond.x, z - pond.z)
-        if (d > pond.r && d < pond.r + 5 && ((pond.x - x) * hx + (pond.z - z) * hz) / d > 0.5) {
-          return { place: 'dimwater', kind: 'pond', x, z, heading: yaw }
-        }
-      }
       const s = shore.at(x, z)
       if (s.kind === 'boulders' || s.od < s.water - 9 || s.od > s.water) return null
       const ox = x - center

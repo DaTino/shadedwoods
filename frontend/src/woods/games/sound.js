@@ -22,6 +22,7 @@ export const SOUND_FILES = {
   lapping: { file: 'lake-lapping.mp3', volume: 0.6 }, // small waves on a shore
   strike: { file: 'stone-strike.ogg', volume: 0.8 }, // stone on stone
   knock: { file: 'wood-knock.ogg', volume: 0.7 }, // a soft knock on wood (a lantern catching the spark)
+  bell: { file: 'bell-strike.wav', volume: 0.9 }, // one tubular bell struck (middle C), pitched for each bell of the carillon
 }
 // Made in code (very simple): 'hiss', an ember going out.
 const LOOPED = new Set(['night', 'fire', 'flame', 'lapping'])
@@ -122,8 +123,9 @@ export function createSound() {
       }
       const opts = withDefaults(name, options)
       const v = voice(buffer, opts)
-      if (opts.slice) v.source.start(0, opts.slice[0], opts.slice[1])
-      else v.source.start()
+      const at = ctx.currentTime + (opts.delay || 0) // (delay: seconds from now)
+      if (opts.slice) v.source.start(at, opts.slice[0], opts.slice[1])
+      else v.source.start(at)
     },
 
     /** An ember going out: a short breath of filtered noise, made in code. */

@@ -1,195 +1,452 @@
 /**
- * Echo (Coldbreath Sink, at dusk or night). You're a bat flying into the cave. It's dark, and you
- * see only by calling: tap, and the echo outlines the cave walls and the moths for a moment, then
- * fades. Call too often and the moths hear you and scatter. Fly deeper, catching moths, without
- * hitting the walls.
+ * Echo (Coldbreath Sink, at dusk or night). You're a bat, flying on down the cave under the sink, seen
+ * from your own eyes. It's black. Tap to click: the rock close by lights up as a scatter of points
+ * where the echo touches it. Hold to call: the cave lights up far ahead. The points fade, but stay
+ * where they were in the cave, so you fly on by what you last heard. ← → and ↑ ↓ steer.
+ *
+ * Catch moths. They have ears: every call warns the moths in earshot (a click only the nearest; a
+ * call, most of what it shows you), and a warned moth dodges for a while. And an echo shows a moth
+ * where it was when the sound reached it. So find one with a call from far off, and close in on it in
+ * silence. Calling takes breath, a little for a click and a lot for a call, and it comes back slowly.
+ * The cave twists more and narrows the deeper you go, with stone hanging from the roof and rising
+ * from the floor. Three bumps into the rock and you flutter back out.
  *
  * The haunting: now and then an echo comes back from something hanging in the dark. Call again and
  * there's nothing there.
  */
-import { clamp, note, px } from './kit.js'
+import { clamp, note, px, seeded } from './kit.js'
 
 const W = 160
 const H = 120
-const BAT_X = 36
-const SOUND = 170 // how fast an echo travels, pixels a second
-const FADE = 1.5
-const STEP = 6
+const F = 78 // the lens: pixels across for a unit across, a unit away
+export const SOUND = 40 // how fast an echo spreads, units a second
+export const CLICK = { range: 9, earshot: 6, breath: 0.12, fade: 1.4 }
+export const CALL = { range: 34, earshot: 20, breath: 0.45, fade: 2.2 }
+export const HOLD = 0.25 // hold this long and a click becomes a call
+export const BUMPS = 3
+const DZ = 1.2 // rings of rock, this far apart
+const RING = 22 // points round each ring
+const STEER = 6.5
+
+/** Today's cave: where its middle runs, how wide it is, and the stone hanging or rising in it. */
+export function caveFor(day) {
+  const r = seeded(day, 'echo')
+  const ph = Array.from({ length: 6 }, () => r() * Math.PI * 2)
+  const deep = (z) => clamp(z / 400, 0, 1)
+  const cave = {
+    x: (z) => (2 + 3.4 * deep(z)) * (Math.sin(z * 0.045 + ph[0]) + 0.5 * Math.sin(z * 0.11 + ph[1])),
+    y: (z) => (1 + 2.5 * deep(z)) * (0.8 * Math.sin(z * 0.06 + ph[2]) + 0.4 * Math.sin(z * 0.15 + ph[3])),
+    r: (z) => Math.max(2.6, 5 - 2 * deep(z)) + 0.5 * Math.sin(z * 0.13 + ph[4]),
+    spikes: [],
+  }
+  // stone hanging from the roof and rising from the floor, more of it deeper in
+  for (let z = 30; z < 4000; z += 14 - 8 * deep(z) + r() * 10) {
+    const fromRoof = r() < 0.6
+    cave.spikes.push({ z, ang: (fromRoof ? Math.PI / 2 : -Math.PI / 2) + (r() - 0.5) * 1.2, len: 0.35 + r() * 0.35 })
+  }
+  return cave
+}
+
+/** Is (x, y) at depth z clear of the rock (with room to spare)? */
+export function clear(cave, x, y, z, room = 0.45) {
+  if (Math.hypot(x - cave.x(z), y - cave.y(z)) > cave.r(z) - room) return false
+  for (const sp of cave.spikes) {
+    if (Math.abs(sp.z - z) > 0.7) continue
+    if (sp.z > z + 1 || sp.z < z - 1) continue
+    const tip = spikeTip(cave, sp, 1)
+    const base = spikeTip(cave, sp, 0)
+    // how near the spike's line, from its base on the rock to its tip
+    const dx = tip.x - base.x
+    const dy = tip.y - base.y
+    const t = clamp(((x - base.x) * dx + (y - base.y) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+    if (Math.hypot(base.x + dx * t - x, base.y + dy * t - y) < 0.35 + (1 - t) * 0.3) return false
+  }
+  return true
+}
+
+function spikeTip(cave, sp, k) {
+  const r = cave.r(sp.z) * (1 - sp.len * k)
+  return { x: cave.x(sp.z) + Math.cos(sp.ang) * r, y: cave.y(sp.z) + Math.sin(sp.ang) * r }
+}
+
+/** Can sound go straight from a to b without passing through rock? */
+export function heard(cave, a, b) {
+  for (let k = 1; k < 8; k += 1) {
+    const t = k / 8
+    const x = a.x + (b.x - a.x) * t
+    const y = a.y + (b.y - a.y) * t
+    const z = a.z + (b.z - a.z) * t
+    if (Math.hypot(x - cave.x(z), y - cave.y(z)) > cave.r(z) + 0.2) return false
+  }
+  return true
+}
 
 export const ECHO = {
   id: 'echo',
   title: 'Echo',
   size: [W, H],
   controls: 'dirs',
-  help: 'Space (or tap) to call and see by the echo · ↑ ↓ steer (or hold the pointer where to go) · call too often and the moths scatter',
-  fieldNote: 'A bat finds its way in the dark by listening to the echoes of its own calls.',
+  help: 'Tap Space to click, hold it to call (on a screen: tap to click, double tap to call, hold a finger to steer) · ← → ↑ ↓ steer · moths hear you, and dodge · calling takes breath',
+  fieldNote: 'A bat finds its way in the dark by listening to the echoes of its own calls. Some moths can hear them coming, and dive.',
   sounds: ['flutter', 'night'],
 
-  create({ sound, finish, rng = Math.random }) {
+  create({ sound, finish, day = 'today', rng = Math.random }) {
     let s
     sound.loop('night', { volume: 0.15 })
 
+    function ring(k) {
+      const z = k * DZ
+      const cave = s.cave
+      const pts = []
+      // rough rock: each point a little off the ring, and here and there a gap
+      const rough = (j, n) => {
+        const v = Math.sin(j * 12.9898 + k * 78.233 + n * 37.719) * 43758.5453
+        return v - Math.floor(v)
+      }
+      for (let j = 0; j < RING; j += 1) {
+        if (rough(j, 0) < 0.14) continue
+        const a = ((j + (rough(j, 1) - 0.5) * 0.7) / RING) * Math.PI * 2 + (k % 2) * (Math.PI / RING)
+        const pz = z + (rough(j, 2) - 0.5) * DZ * 0.8
+        const r = cave.r(pz) * (1 + (rough(j, 3) - 0.5) * 0.2)
+        pts.push({ x: cave.x(pz) + Math.cos(a) * r, y: cave.y(pz) + Math.sin(a) * r, z: pz, lit: -9, str: 0, fade: 1 })
+      }
+      return pts
+    }
+
+    /** Keep the rock (and the moths) made for a stretch around you. */
     function extend() {
-      // the cave goes on: a wandering roof and floor, narrowing as you go deeper
-      while (s.cave.length * STEP < s.dist + W + 40) {
-        const k = s.cave.length
-        const last = s.cave[k - 1] ?? { top: 30, bottom: 90 }
-        const gap = Math.max(34, 62 - k * 0.06)
-        const mid = clamp((last.top + last.bottom) / 2 + (rng() - 0.5) * 10, 20 + gap / 2, H - 20 - gap / 2)
-        const top = clamp(mid - gap / 2 + (rng() - 0.5) * 6, 6, H - gap - 6)
-        s.cave.push({ top, bottom: top + gap + (rng() - 0.5) * 6, drip: rng() < 0.15 })
-        if (rng() < 0.25) s.moths.push({ x: k * STEP, y: top + 8 + rng() * (gap - 16), phase: rng() * 6, flee: 0, wary: false })
-        if (!s.hanging && k > 60 && rng() < 0.004) s.hanging = { x: k * STEP, y: top + 2, seenBy: null, gone: false }
+      const z0 = Math.floor((s.z - 6) / DZ)
+      const z1 = Math.ceil((s.z + CALL.range + 6) / DZ)
+      for (const k of [...s.rings.keys()]) if (k < z0) s.rings.delete(k)
+      for (let k = Math.max(0, z0); k <= z1; k += 1) if (!s.rings.has(k)) s.rings.set(k, ring(k))
+      // spikes, as lines of points
+      for (const sp of s.cave.spikes) {
+        if (sp.z < s.z - 6 || sp.z > s.z + CALL.range + 6 || sp.pts) continue
+        sp.pts = Array.from({ length: 6 }, (_, i) => {
+          const p = spikeTip(s.cave, sp, i / 5)
+          return { x: p.x, y: p.y, z: sp.z, lit: -9, str: 0, fade: 1, spike: true }
+        })
       }
-    }
-
-    const wallAt = (x) => {
-      const k = x / STEP
-      const a = s.cave[Math.max(0, Math.floor(k))]
-      const b = s.cave[Math.max(0, Math.ceil(k))] ?? a
-      const f = k - Math.floor(k)
-      return { top: a.top + (b.top - a.top) * f, bottom: a.bottom + (b.bottom - a.bottom) * f }
-    }
-
-    /** How brightly the echoes show (x, y) right now: 0–1. */
-    function seen(x, y) {
-      let best = 0
-      for (const c of s.calls) {
-        const reach = c.t + Math.hypot(x - c.x, y - c.y) / SOUND
-        const since = s.t - reach
-        if (since >= 0 && since < FADE && Math.hypot(x - c.x, y - c.y) < 110) best = Math.max(best, 1 - since / FADE)
+      // moths, scattered on ahead
+      while (s.nextMoth < s.z + CALL.range + 10) {
+        const z = s.nextMoth
+        const a = rng() * Math.PI * 2
+        const d = rng() * s.cave.r(z) * 0.55
+        s.moths.push({ x: s.cave.x(z) + Math.cos(a) * d, y: s.cave.y(z) + Math.sin(a) * d, z, warned: 0, turn: 0, vx: 0, vy: 0, vz: 0, lit: -9, str: 0, fade: 1, seen: null, phase: rng() * 6 })
+        s.nextMoth += 7 + rng() * 9
       }
-      return best
+      // the haunting, once: something hanging from the roof
+      if (s.hanging === undefined && s.z > 40) {
+        s.hanging = rng() < 0.6 ? { z: s.z + CALL.range - 4, pts: null, heardAt: null, gone: false } : null
+        if (s.hanging) {
+          const z = s.hanging.z
+          const top = s.cave.y(z) + s.cave.r(z) * 0.95
+          const x = s.cave.x(z)
+          s.hanging.pts = [
+            ...Array.from({ length: 4 }, (_, i) => ({ x, y: top - i * 0.25 })), // a rope, or a cord
+            ...Array.from({ length: 10 }, (_, i) => ({ x: x + ((i % 3) - 1) * 0.22, y: top - 1.1 - Math.floor(i / 3) * 0.35 })),
+          ].map((p) => ({ ...p, z, lit: -9, str: 0, fade: 1, haunt: true }))
+        }
+      }
     }
 
     function reset() {
-      s = { t: 0, dist: 0, y: 60, vy: 0, cave: [], moths: [], calls: [], lastCall: -9, caught: 0, over: false, hanging: null, map: [], mapT: 0, message: '' }
+      s = {
+        t: 0,
+        cave: caveFor(day),
+        rings: new Map(),
+        moths: [],
+        nextMoth: 14,
+        x: 0,
+        y: 0,
+        z: 0,
+        vx: 0,
+        vy: 0,
+        breath: 1,
+        bumps: 0,
+        stun: 0,
+        caught: 0,
+        holdT: 0,
+        holding: false,
+        pressT: 0,
+        lastCall: -9,
+        over: false,
+        message: '',
+        said: '',
+        saidT: 0,
+        map: [],
+        mapT: 0,
+        hanging: undefined,
+      }
+      s.x = s.cave.x(0)
+      s.y = s.cave.y(0)
       extend()
-      s.calls.push({ x: BAT_X, y: 60, t: -0.2 }) // a first call, to see the way in
+      echo(CLICK, true) // a first click, to see the way in
+      s.breath = 1
     }
-    reset()
 
-    function crash() {
-      s.over = true
-      const score = Math.round(s.dist / 4 + s.caught * 20)
-      finish({ score: Math.min(10000, score), keepsake: { map: s.map }, message: `You flew ${Math.round(s.dist / 10)} wingbeats into the cave and caught ${s.caught} moths.` })
+    const say = (text, t = 2) => {
+      s.said = text
+      s.saidT = t
     }
+    const speed = () => 6 + Math.min(3, s.z / 150)
+
+    /** Every point the sound reaches (and isn't hidden from by rock) lights up as the echo arrives. */
+    function light(points, kind, origin, quiet = false) {
+      for (const p of points) {
+        const d = Math.hypot(p.x - origin.x, p.y - origin.y, p.z - origin.z)
+        if (d > kind.range) continue
+        if (!p.spike && !p.haunt && !heard(s.cave, origin, { x: p.x * 0.97 + s.cave.x(p.z) * 0.03, y: p.y * 0.97 + s.cave.y(p.z) * 0.03, z: p.z })) continue
+        if (p.spike && !heard(s.cave, origin, p)) continue
+        p.lit = s.t + d / SOUND
+        p.str = (quiet ? 0.5 : 1) * (1 - (d / kind.range) * 0.55)
+        p.fade = kind.fade
+      }
+    }
+
+    function echo(kind, free = false) {
+      if (!free) {
+        if (s.breath < kind.breath) {
+          say('Out of breath: wait for it to come back.', 1.2)
+          return
+        }
+        s.breath -= kind.breath
+      }
+      const origin = { x: s.x, y: s.y, z: s.z }
+      const rock = [...s.rings.values()].flat()
+      for (const sp of s.cave.spikes) if (sp.pts) rock.push(...sp.pts)
+      light(rock, kind, origin)
+      // moths: lit where they are now; and those in earshot hear you, and dodge
+      for (const m of s.moths) {
+        const d = Math.hypot(m.x - origin.x, m.y - origin.y, m.z - origin.z)
+        if (d <= kind.range && heard(s.cave, origin, m)) {
+          m.lit = s.t + d / SOUND
+          m.str = 1 - (d / kind.range) * 0.4
+          m.fade = kind.fade
+          m.seen = { x: m.x, y: m.y, z: m.z }
+        }
+        if (d <= kind.earshot) m.warned = 2.6
+      }
+      // the haunting: heard once; call again, and there's nothing there
+      const hg = s.hanging
+      if (hg && !hg.gone) {
+        if (hg.heardAt != null && s.t > hg.heardAt + 0.2) hg.gone = true
+        else {
+          light(hg.pts, kind, origin)
+          if (hg.pts.some((p) => p.lit > 0)) hg.heardAt = s.t
+        }
+      }
+      s.lastCall = s.t
+      sound.chime(note(kind === CALL ? 11 : 13), { volume: kind === CALL ? 0.04 : 0.025, duration: kind === CALL ? 0.22 : 0.06 })
+    }
+
+    function bump() {
+      s.bumps += 1
+      s.stun = 0.55
+      sound.play('flutter', { volume: 0.3, rate: 0.6 })
+      // pushed back toward the middle; the knock lights the rock around you a little
+      s.x += (s.cave.x(s.z) - s.x) * 0.55
+      s.y += (s.cave.y(s.z) - s.y) * 0.55
+      s.vx = 0
+      s.vy = 0
+      light([...s.rings.values()].flat(), { range: 4, fade: 0.8 }, { x: s.x, y: s.y, z: s.z }, true)
+      if (s.bumps >= BUMPS) {
+        s.over = true
+        const n = s.caught
+        s.message = `A third knock against the rock, and you flutter back out. ${n} moth${n === 1 ? '' : 's'}, ${Math.round(s.z)} wingbeats deep.`
+        finish({ score: score(), keepsake: { map: s.map }, message: s.message })
+        return
+      }
+      say(`You knock against the rock. ${BUMPS - s.bumps} more and you'll turn back.`, 1.8)
+    }
+
+    const score = () => s.caught * 25 + Math.floor(s.z / 4)
+
+    reset()
 
     return {
       update(dt, input) {
         if (s.over) return
         s.t += dt
-        const speed = Math.min(62, 30 + s.dist / 70)
-        s.dist += speed * dt
-        extend()
-        const me = { x: s.dist + BAT_X, y: s.y }
-        let steer = (input.down ? 1 : 0) - (input.up ? 1 : 0)
-        if (input.pointer?.active) steer = clamp((input.pointer.y - s.y) / 10, -1, 1)
-        s.vy += (steer * 46 - s.vy) * 4 * dt
-        s.y += (s.vy + 4) * dt
-        if (input.pressed) {
-          const tooSoon = s.t - s.lastCall < 0.9
-          s.calls.push({ x: me.x, y: me.y, t: s.t })
-          s.lastCall = s.t
-          sound.chime(note(9), { volume: 0.03, duration: 0.12 })
-          for (const m of s.moths) {
-            const d = Math.hypot(m.x - me.x, m.y - me.y)
-            if (d < 75 && (tooSoon || m.wary)) {
-              m.flee = 1.4
-              m.wary = true
-            }
+        s.saidT = Math.max(0, s.saidT - dt)
+        s.stun = Math.max(0, s.stun - dt)
+        s.breath = Math.min(1, s.breath + 0.14 * dt)
+
+        // calling: Space tapped clicks, held calls; on a screen, a tap clicks and a double tap calls
+        if (input.touching && !s.finger) s.finger = { at: s.t }
+        if (!input.touching && s.finger) {
+          if (s.t - s.finger.at < 0.22) {
+            if (s.t - (s.lastTap ?? -9) < 0.4) echo(CALL)
+            else echo(CLICK)
+            s.lastTap = s.t
           }
-          if (s.hanging && !s.hanging.gone) {
-            if (s.hanging.seenBy != null && s.t - s.hanging.seenBy > 0.3) s.hanging.gone = true // call again: nothing there
-          }
+          s.finger = null
         }
-        s.calls = s.calls.filter((c) => s.t - c.t < 2.4)
-        for (const m of s.moths) {
-          m.phase += dt * 4
-          const w = wallAt(m.x)
-          if (m.flee > 0) {
-            m.flee -= dt
-            m.x += 40 * dt
-            m.y += Math.sin(m.phase * 3) * 30 * dt
-          } else {
-            m.x += Math.sin(m.phase) * 6 * dt
-            m.y += Math.cos(m.phase * 0.7) * 8 * dt
+        const pressing = !!input.space
+        if (pressing) {
+          if (!s.holding) {
+            s.holding = true
+            s.holdT = 0
+            s.called = false
           }
-          m.y = clamp(m.y, w.top + 3, w.bottom - 3)
+          s.holdT += dt
+          if (!s.called && s.holdT >= HOLD) {
+            s.called = true
+            echo(CALL)
+          }
+        } else if (s.holding) {
+          s.holding = false
+          if (!s.called) echo(CLICK)
+        }
+
+        // steering
+        let sx = (input.right ? 1 : 0) - (input.left ? 1 : 0)
+        let sy = (input.up ? 1 : 0) - (input.down ? 1 : 0)
+        if (input.touching && input.pointer) {
+          sx = clamp((input.pointer.x - W / 2) / 30, -1, 1)
+          sy = clamp((H / 2 - input.pointer.y) / 24, -1, 1)
+        }
+        if (s.stun > 0) sx = sy = 0
+        s.vx += (sx * STEER - s.vx) * 5 * dt
+        s.vy += (sy * STEER - s.vy) * 5 * dt
+        s.x += s.vx * dt
+        s.y += s.vy * dt
+        s.z += speed() * dt
+        extend()
+        if (s.stun > 0) {
+          // a moment to recover: kept clear of the rock
+          const cx = s.cave.x(s.z)
+          const cy = s.cave.y(s.z)
+          const lim = s.cave.r(s.z) * 0.55
+          const d = Math.hypot(s.x - cx, s.y - cy)
+          if (d > lim) {
+            s.x = cx + ((s.x - cx) / d) * lim
+            s.y = cy + ((s.y - cy) / d) * lim
+          }
+        } else if (!clear(s.cave, s.x, s.y, s.z)) return bump()
+
+        // the moths: drifting, or (warned) dodging
+        for (const m of s.moths) {
+          m.phase += dt
+          if (m.warned > 0) {
+            m.warned -= dt
+            if ((m.turn -= dt) <= 0) {
+              m.turn = 0.25 + rng() * 0.2
+              const a = rng() * Math.PI * 2
+              m.vx = Math.cos(a) * 3
+              m.vy = Math.sin(a) * 3
+              m.vz = 1 + rng() * 2
+            }
+          } else {
+            m.vx = Math.sin(m.phase * 1.3) * 0.5
+            m.vy = Math.cos(m.phase * 0.9) * 0.4
+            m.vz = Math.sin(m.phase * 0.7) * 0.3
+          }
+          m.x += m.vx * dt
+          m.y += m.vy * dt
+          m.z += m.vz * dt
+          // keep inside the cave
+          const cx = s.cave.x(m.z)
+          const cy = s.cave.y(m.z)
+          const lim = s.cave.r(m.z) * 0.7
+          const d = Math.hypot(m.x - cx, m.y - cy)
+          if (d > lim) {
+            m.x = cx + ((m.x - cx) / d) * lim
+            m.y = cy + ((m.y - cy) / d) * lim
+          }
         }
         s.moths = s.moths.filter((m) => {
-          if (Math.hypot(m.x - me.x, m.y - me.y) < 5) {
+          if (Math.hypot(m.x - s.x, m.y - s.y, m.z - s.z) < 0.85) {
             s.caught += 1
             sound.play('flutter', { volume: 0.15, rate: 2.2 })
+            sound.chime(note(7 + (s.caught % 5)), { volume: 0.04, duration: 0.3 })
             return false
           }
-          return m.x > s.dist - 10
+          return m.z > s.z - 4
         })
-        if (s.hanging && !s.hanging.gone && s.hanging.seenBy == null && seen(s.hanging.x, s.hanging.y) > 0.5) s.hanging.seenBy = s.t
         if ((s.mapT += dt) > 1) {
           s.mapT = 0
-          const w = wallAt(me.x)
-          s.map.push([Math.round(w.top), Math.round(w.bottom)])
+          const cy = s.cave.y(s.z)
+          const r = s.cave.r(s.z)
+          s.map.push([Math.round(60 - (cy + r) * 6), Math.round(60 - (cy - r) * 6)])
           if (s.map.length > 60) s.map.shift()
         }
-        const w = wallAt(me.x)
-        if (s.y < w.top + 1.5 || s.y > w.bottom - 1.5) crash()
       },
 
       draw(g, time) {
         g.fillStyle = '#020204'
         g.fillRect(0, 0, W, H)
-        // the walls, only where an echo has reached them
-        for (let x = 0; x < W; x += 1) {
-          const wx = x + s.dist
-          const w = wallAt(wx)
-          const top = seen(wx, w.top)
-          const bottom = seen(wx, w.bottom)
-          if (top > 0.02) {
-            px(g, x, w.top - 1, `rgba(170,190,220,${top.toFixed(2)})`, 1, 2)
-            px(g, x, 0, `rgba(60,70,90,${(top * 0.35).toFixed(2)})`, 1, Math.max(0, w.top - 1))
-          }
-          if (bottom > 0.02) {
-            px(g, x, w.bottom - 1, `rgba(170,190,220,${bottom.toFixed(2)})`, 1, 2)
-            px(g, x, w.bottom + 1, `rgba(60,70,90,${(bottom * 0.35).toFixed(2)})`, 1, H - w.bottom)
+        const cam = { x: s.x, y: s.y, z: s.z }
+        // a little bank and tilt into the turn
+        const yaw = clamp(s.vx * 0.035, -0.2, 0.2)
+        const cos = Math.cos(yaw)
+        const sin = Math.sin(yaw)
+        const project = (p) => {
+          const rx = p.x - cam.x
+          const ry = p.y - cam.y
+          const rz = p.z - cam.z
+          const x = rx * cos - rz * sin
+          const z = rx * sin + rz * cos
+          if (z < 0.35) return null
+          return { x: W / 2 + (x / z) * F, y: H / 2 - ((ry - s.vy * 0.04) / z) * F, z }
+        }
+        const dot = (p, at, rgb, a) => {
+          const q = project(at)
+          if (!q || q.x < -2 || q.x > W + 2 || q.y < -2 || q.y > H + 2) return
+          const near = q.z < 4 ? 2 : 1
+          px(g, q.x, q.y, `rgba(${rgb},${clamp(a * (1.2 - q.z / 45), 0, 1).toFixed(2)})`, near, near)
+        }
+        const glowOf = (p) => {
+          const age = s.t - p.lit
+          if (age < 0 || age > p.fade) return 0
+          return p.str * (1 - age / p.fade) * (age < 0.08 ? 1.3 : 1)
+        }
+        for (const ringPts of s.rings.values()) for (const p of ringPts) {
+          const a = glowOf(p)
+          if (a > 0.02) dot(p, p, '170,190,225', a)
+        }
+        for (const sp of s.cave.spikes) {
+          if (!sp.pts) continue
+          for (const p of sp.pts) {
+            const a = glowOf(p)
+            if (a > 0.02) dot(p, p, '205,195,175', a)
           }
         }
         for (const m of s.moths) {
-          const b = seen(m.x, m.y)
-          if (b < 0.05) continue
-          const x = m.x - s.dist
-          px(g, x - 1, m.y, `rgba(240,230,190,${b.toFixed(2)})`, 3, 1)
-          px(g, x, m.y - (Math.floor(time * 12) % 2), `rgba(240,230,190,${b.toFixed(2)})`)
+          const a = glowOf(m)
+          if (a > 0.02 && m.seen) {
+            // where it was when the echo found it
+            dot(m, m.seen, '255,240,190', Math.min(1, a * 1.4))
+            dot(m, { ...m.seen, y: m.seen.y + (Math.floor(time * 14) % 2 ? 0.08 : -0.08) }, '255,240,190', a)
+          }
         }
         const hg = s.hanging
-        if (hg && !hg.gone) {
-          const b = seen(hg.x, hg.y + 6)
-          if (b > 0.05) {
-            const x = hg.x - s.dist
-            px(g, x, hg.y, `rgba(220,215,230,${(b * 0.8).toFixed(2)})`, 1, 4)
-            px(g, x - 2, hg.y + 4, `rgba(220,215,230,${(b * 0.8).toFixed(2)})`, 5, 9)
+        if (hg && !hg.gone) for (const p of hg.pts) {
+          const a = glowOf(p)
+          if (a > 0.02) dot(p, p, '215,210,235', a * 0.9)
+        }
+        // you: the edges of your wings, beating
+        const beat = Math.sin(time * 14) * 4
+        g.fillStyle = '#0e0c14'
+        for (const side of [-1, 1]) {
+          for (let k = 0; k < 18; k += 1) {
+            const x = side < 0 ? k : W - 1 - k
+            const h = Math.max(0, 14 - k * 0.7 + beat * (1 - k / 18))
+            g.fillRect(x, H - h, 1, h)
           }
         }
-        // the echoes going out
-        for (const c of s.calls) {
-          const r = (s.t - c.t) * SOUND
-          if (r > 110 || r < 0) continue
-          const a = 0.18 * (1 - r / 110)
-          for (let k = 0; k < 28; k += 1) {
-            const ang = (k / 28) * Math.PI * 2
-            px(g, c.x - s.dist + Math.cos(ang) * r, c.y + Math.sin(ang) * r, `rgba(200,210,240,${a.toFixed(2)})`)
-          }
-        }
-        // you: a small dark bat, its wings going
-        const flap = Math.floor(time * 10) % 2
-        const y = Math.round(s.y)
-        px(g, BAT_X - 1, y, '#5a5468', 3, 2)
-        px(g, BAT_X - 4, y - flap, '#5a5468', 3, 1)
-        px(g, BAT_X + 2, y - flap, '#5a5468', 3, 1)
-        px(g, BAT_X + 1, y, '#c8c0e0')
+        // breath, and bumps
+        px(g, W / 2 - 20, H - 4, '#14121a', 40, 2)
+        px(g, W / 2 - 20, H - 4, s.breath < CLICK.breath ? '#6a4a5a' : '#9aa8c8', Math.round(40 * s.breath), 2)
+        px(g, W / 2 - 20 + Math.round(40 * CALL.breath), H - 5, 'rgba(200,210,230,0.4)', 1, 4) // enough for a call, from here
+        for (let k = 0; k < BUMPS; k += 1) px(g, 4 + k * 5, 4, k < s.bumps ? '#3a3440' : '#9aa8c8', 3, 3)
       },
 
-      status: () => ({ score: Math.round(s.dist / 4 + s.caught * 20), over: s.over, message: `${s.caught} moths · ${Math.round(s.dist / 10)} wingbeats in` }),
+      status: () => ({
+        score: score(),
+        over: s.over,
+        message: s.over ? s.message : s.saidT ? s.said : `${s.caught} moth${s.caught === 1 ? '' : 's'} · ${Math.round(s.z)} wingbeats deep`,
+      }),
       restart: reset,
       get debug() {
         return s

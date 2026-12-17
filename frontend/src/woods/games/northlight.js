@@ -1,22 +1,94 @@
 /**
- * By Northlight (Northlight Heath, at night). The aurora's curtains sweep their light slowly across
- * the heath, and only where it falls can you see the berries. Pick the blue ones, not the red or
- * green, before the light moves on. A black bear is out picking too: if you're near it when the
- * light finds you both, you have to back away and leave some berries there. On nights when the
- * aurora is out over the woods, the light comes in brighter, wider sweeps.
+ * By Northlight (Northlight Heath, at night). Bring the northern lights over the heath. Three dials
+ * shape the sun's wind as it reaches the earth: its speed, how thick it is, and which way its
+ * magnetic field leans, north or south. Only a wind whose field leans south gets a real hold on the
+ * earth's own; the better the hold (and the faster the wind), the further south the ring of lights
+ * spreads. Too little and the curtains sit low on the north horizon; too much and they slide past,
+ * away to the south. Keep them overhead long enough before dawn and the night is yours.
  *
- * The haunting: a pail, half full, sits on a rock at the heath's edge. When you look back it's gone.
+ * The wind doesn't hold still. It wanders; then a burst from the sun arrives (you're warned), its
+ * field flips north for a while, clouds cross the heath (the lights don't count behind them), and
+ * energy stored up in the earth's field lets go all at once. Later nights ask for colours too: the
+ * faster the wind, the deeper it reaches into the air, and the colour depends on the depth (red high
+ * up, green lower, violet at the hem). Each night is harder; the first night you miss ends the run.
+ * On nights the aurora is out over the woods, the lights come a little more easily.
+ *
+ * The haunting: old stories say the lights are the dead, dancing. Once, when you hold them just
+ * right, the curtains stoop low over the heath, as if looking for someone, and rise again.
  */
-import { banded, clamp, glow, note, paint, px, shadeFigure } from './kit.js'
+import { banded, clamp, glow, paint, px, seeded, shadeFigure } from './kit.js'
 
 const W = 160
 const H = 120
-const ROUND = 90
+const HEATH = 80 // the ground's edge
+const PANEL = 94 // the dials, below the heath
+const OVER = 80 // overhead, on the screen
+export const NIGHT = 45 // seconds from dusk to dawn
+export const DIALS = ['speed', 'thickness', 'field']
+const ENDS = { speed: ['SLOW', 'FAST'], thickness: ['THIN', 'THICK'], field: ['NORTH', 'SOUTH'] }
+const LABELS = { speed: 'SPEED', thickness: 'THICK', field: 'FIELD' }
+const BAR = { x: 48, w: 78 } // where the dials' bars run
 
-function backdrop() {
+/** A small pixel lettering, for the dials' words. */
+const GLYPHS = {
+  A: ['010', '101', '111', '101', '101'], C: ['011', '100', '100', '100', '011'], D: ['110', '101', '101', '101', '110'],
+  E: ['111', '100', '110', '100', '111'], F: ['111', '100', '110', '100', '100'], H: ['101', '101', '111', '101', '101'],
+  I: ['111', '010', '010', '010', '111'], K: ['101', '110', '100', '110', '101'], L: ['100', '100', '100', '100', '111'],
+  N: ['110', '101', '101', '101', '101'], O: ['010', '101', '101', '101', '010'], P: ['110', '101', '110', '100', '100'],
+  R: ['110', '101', '110', '101', '101'], S: ['011', '100', '010', '001', '110'], T: ['111', '010', '010', '010', '010'],
+  U: ['101', '101', '101', '101', '111'], W: ['101', '101', '101', '111', '101'],
+}
+function letters(g, text, x, y, color) {
+  for (const ch of text) {
+    const rows = GLYPHS[ch]
+    if (rows) rows.forEach((row, ry) => [...row].forEach((bit, rx) => bit === '1' && px(g, x + rx, y + ry, color)))
+    x += 4
+  }
+}
+
+/** How well the wind takes hold of the earth's field, 0–1: its speed, and above all its southward lean. */
+export function coupling({ speed, thickness, field }) {
+  const v = (0.5 + 0.5 * clamp(speed, 0, 1)) ** (4 / 3)
+  const lean = Math.sin((clamp(field, 0, 1) * Math.PI) / 2) ** (8 / 3)
+  return v * lean * (0.75 + 0.25 * clamp(thickness, 0, 1))
+}
+
+/** Where the curtains stand for a level of activity (0–9): north at the right, overhead at OVER, south to the left. */
+export const curtainX = (activity, heath) => OVER - (activity - heath) * 16
+
+/** The colours a wind of this speed lights the air in: red high up, green lower, violet at the hem. */
+export function colours(speed) {
+  const s = clamp(speed, 0, 1)
+  return { red: clamp(1.2 - s * 1.8, 0.15, 1), green: clamp(1 - Math.abs(s - 0.55) * 1.6, 0.25, 1), violet: clamp((s - 0.55) * 2.4, 0, 1) }
+}
+
+/** Night n (1 the first): what it asks, and what the sun does. */
+export function nightOf(n) {
+  return {
+    n,
+    goal: Math.min(23, 9 + 1.2 * (n - 1)), // seconds overhead
+    band: Math.max(6, 12 - 0.6 * (n - 1)), // how near overhead counts, px
+    heath: 4.5, // the activity that brings the lights overhead here
+    wander: Math.min(0.2, 0.04 + 0.018 * (n - 1)), // how far the wind drifts on its own
+    burst: n >= 2, // a burst from the sun arrives, with warning
+    flips: n >= 3, // its field turns north for a while
+    clouds: n >= 4,
+    letgo: n >= 6, // stored energy lets go at once
+    colour: n >= 5 ? ['red', 'violet', 'green'][(n - 5) % 3] : null,
+  }
+}
+
+function sky(day) {
+  const r = seeded(day, 'northlight-stars')
+  const stars = Array.from({ length: 40 }, () => [Math.floor(r() * W), Math.floor(r() * (HEATH - 6))])
   return paint(W, H, (x, y) => {
-    if (y < 18) return banded([[0, '#04060c'], [1, '#0a1018']], y / 18, x, y)
-    return banded([[0, '#0c100e'], [1, '#141812']], ((x * 5 + y * 3) % 11) / 11, x, y, { spread: 0.1 })
+    if (y >= PANEL) return banded([[0, '#14120e'], [1, '#0c0a08']], (y - PANEL) / 26, x, y)
+    if (y >= HEATH) {
+      const tuft = Math.sin(x * 0.9) * Math.sin(x * 0.23) > 0.3 && y < HEATH + 3
+      return tuft ? [40, 30, 44] : banded([[0, '#1c1a22'], [1, '#100e12']], (y - HEATH) / 14, x, y, { spread: 0.2 })
+    }
+    if (stars.some(([sx, sy]) => sx === x && sy === y)) return [200, 206, 220]
+    return banded([[0, '#04060c'], [1, '#0e1420']], y / HEATH, x, y, { spread: 0.04 })
   })
 }
 
@@ -25,179 +97,239 @@ export const BY_NORTHLIGHT = {
   title: 'By Northlight',
   size: [W, H],
   controls: 'dirs',
-  help: '↑ ↓ ← → walk the heath (or tap where to go) · Space to pick · blue berries only · keep clear of the bear in the light',
-  fieldNote: 'The northern lights are the sun’s wind meeting the upper air, sixty miles up and higher.',
+  help: '↑ ↓ choose a dial · ← → turn it (or drag a dial) · keep the lights overhead · the field must lean south to let the wind in',
+  fieldNote: 'The northern lights are the sun’s wind meeting the upper air, sixty miles up and higher. They come south when the wind’s magnetic field points south, against the earth’s.',
   sounds: ['leaf', 'night'],
 
-  create({ sound, finish, aurora = false, rng = Math.random }) {
-    const back = backdrop()
+  create({ sound, finish, aurora = false, day = 'today', rng = Math.random }) {
+    const back = sky(day)
     let s
     sound.loop('night', { volume: 0.3 })
 
-    function scatter(n) {
-      return Array.from({ length: n }, () => {
-        const u = rng()
-        return { x: 6 + rng() * (W - 12), y: 24 + rng() * (H - 30), kind: u < 0.68 ? 'blue' : u < 0.84 ? 'red' : 'green' }
-      })
+    function startNight(n) {
+      const r = seeded(day, 'northlight', n)
+      s.n = n
+      s.night = nightOf(n)
+      s.t = 0
+      s.held = 0
+      s.phase = [r() * 6, r() * 6, r() * 6, r() * 6, r() * 6, r() * 6]
+      s.burst = s.night.burst ? { at: 14 + r() * 14, warned: false, t: -1 } : null
+      s.flip = s.night.flips ? { next: 10 + r() * 8, t: 0 } : null
+      s.clouds = s.night.clouds ? Array.from({ length: 2 + (n > 7 ? 1 : 0) }, (_, k) => ({ x: -40 - k * 90 - r() * 40, w: 26 + r() * 20, v: 5 + r() * 4 })) : []
+      s.store = 0 // energy building up in the earth's field
+      s.letgo = 0
+      s.colourOk = 0
     }
 
     function reset() {
-      s = {
-        t: 0,
-        me: { x: 80, y: 100 },
-        target: null,
-        berries: scatter(46),
-        bear: { x: 30, y: 40, vx: 8, vy: 4, turn: 2 },
-        pail: 0,
-        stun: 0,
-        backAway: 0,
-        dropped: [],
-        over: false,
-        ghostPail: rng() < 0.6 ? { x: 150, y: 26, seen: false, dark: false, gone: false } : null,
-        message: '',
-      }
+      s = { dials: { speed: 0.35, thickness: 0.5, field: 0.5 }, pick: 2, activity: 1, nights: 0, score: 0, over: false, message: '', said: '', saidT: 0, stoop: 0, stooped: false, haunt: rng() < 0.6, steady: 0 }
+      startNight(1)
     }
     reset()
 
-    const width = aurora ? 34 : 22
-    const bright = aurora ? 1 : 0.75
-    /** How much of the aurora's light falls here, 0–1. */
-    function light(x, t = s.t) {
-      // two curtains sweeping slowly back and forth over the heath (the second from a quarter-minute in)
-      const a = W / 2 + Math.sin(t * 0.21) * (W / 2 - 14)
-      const b = W / 2 + Math.sin(t * 0.13 + 2.4) * (W / 2 - 14)
-      const k = (c) => Math.max(0, 1 - Math.abs(x - c) / width)
-      return clamp((k(a) + (t > 15 || aurora ? k(b) : 0)) * bright, 0, 1)
+    const say = (text, t = 2.5) => {
+      s.said = text
+      s.saidT = t
     }
 
-    function end() {
+    /** The wind as it actually arrives: your dials, and what the sun does to them. */
+    function wind() {
+      const w = s.night.wander
+      const p = s.phase
+      const drift = (k) => w * (Math.sin(s.t * 0.31 + p[k]) * 0.6 + Math.sin(s.t * 0.73 + p[k + 3]) * 0.4)
+      const out = { speed: s.dials.speed + drift(0), thickness: s.dials.thickness + drift(1), field: s.dials.field + drift(2) }
+      if (s.burst && s.burst.t >= 0) {
+        const k = Math.exp(-s.burst.t / 9)
+        out.speed += 0.35 * k
+        out.thickness += 0.4 * k
+      }
+      if (s.flip && s.flip.t > 0) out.field -= 0.45
+      for (const key of DIALS) out[key] = clamp(out[key], 0, 1)
+      return out
+    }
+
+    const overhead = () => Math.abs(curtainX(s.activity + s.letgo, s.night.heath) - OVER) <= s.night.band + (aurora ? 3 : 0)
+    const bright = (w) => clamp(0.15 + 0.45 * w.thickness + 0.5 * coupling(w), 0, 1)
+    const clouded = () => s.clouds.some((c) => Math.abs(c.x - OVER) < c.w / 2)
+
+    function colourOk(w) {
+      const want = s.night.colour
+      if (!want) return true
+      const c = colours(w.speed)
+      return c[want] >= (want === 'red' ? 0.55 : 0.6) && (want !== 'green' || (c.red < 0.55 && c.violet < 0.4))
+    }
+
+    function endNight() {
+      if (s.held >= s.night.goal) {
+        s.nights += 1
+        s.score += 100 * s.n
+        say(`Dawn. The lights came over the heath. Night ${s.n + 1}…`, 3.5)
+        startNight(s.n + 1)
+        return
+      }
       s.over = true
-      finish({ score: s.pail, keepsake: { pail: s.pail }, message: `The lights faded. ${s.pail} blueberries in your pail.` })
+      const n = s.nights
+      s.message = `Dawn came before the lights did. ${n} night${n === 1 ? '' : 's'} of northern lights.`
+      finish({ score: s.score, keepsake: { nights: n }, message: s.message })
     }
 
     return {
       update(dt, input) {
         if (s.over) return
         s.t += dt
-        if (s.t > ROUND) return end()
-        s.stun = Math.max(0, s.stun - dt)
-        const me = s.me
-        if (input.pressed && input.pointer && !input.taps.has('button')) s.target = { x: input.pointer.x, y: input.pointer.y }
-        let dx = (input.right ? 1 : 0) - (input.left ? 1 : 0)
-        let dy = (input.down ? 1 : 0) - (input.up ? 1 : 0)
-        if (dx || dy) s.target = null
-        else if (s.target) {
-          const d = Math.hypot(s.target.x - me.x, s.target.y - me.y)
-          if (d < 2) s.target = null
-          else {
-            dx = (s.target.x - me.x) / d
-            dy = (s.target.y - me.y) / d
+        s.saidT = Math.max(0, s.saidT - dt)
+        const night = s.night
+
+        // the dials: ↑ ↓ choose, ← → turn; or drag one
+        if (input.taps.has('up')) s.pick = (s.pick + 2) % 3
+        if (input.taps.has('down')) s.pick = (s.pick + 1) % 3
+        const turn = (input.right ? 1 : 0) - (input.left ? 1 : 0)
+        const key = DIALS[s.pick]
+        if (turn) s.dials[key] = clamp(s.dials[key] + turn * 0.55 * dt, 0, 1)
+        if ((input.touching || (input.pressed && !input.taps.has('button'))) && input.pointer && input.pointer.y >= PANEL) {
+          const row = clamp(Math.floor((input.pointer.y - PANEL) / 8.5), 0, 2)
+          s.pick = row
+          s.dials[DIALS[row]] = clamp((input.pointer.x - BAR.x) / BAR.w, 0, 1)
+        }
+
+        // the sun: a burst (with warning), the field flipping north, clouds
+        if (s.burst) {
+          if (!s.burst.warned && s.t > s.burst.at - 8) {
+            s.burst.warned = true
+            say('A burst from the sun is on its way.', 4)
+          }
+          if (s.burst.t < 0 && s.t >= s.burst.at) {
+            s.burst.t = 0
+            say('The burst arrives: the wind quickens.', 3)
+          } else if (s.burst.t >= 0) s.burst.t += dt
+        }
+        if (s.flip) {
+          if (s.flip.t > 0) {
+            if ((s.flip.t -= dt) <= 0) say('The field leans back.', 2)
+          } else if ((s.flip.next -= dt) <= 0) {
+            s.flip.t = 4 + rng() * 2
+            s.flip.next = 10 + rng() * 8
+            say('The sun’s field has turned north.', 2.5)
           }
         }
-        if (s.backAway > 0) {
-          s.backAway -= dt
-          const d = Math.hypot(me.x - s.bear.x, me.y - s.bear.y) || 1
-          dx = (me.x - s.bear.x) / d
-          dy = (me.y - s.bear.y) / d
+        for (const c of s.clouds) {
+          c.x += c.v * dt
+          if (c.x - c.w > W + 10) c.x = -c.w - 20 - rng() * 60
         }
-        const speed = s.stun > 0 ? 0 : 40
-        me.x = clamp(me.x + dx * speed * dt, 4, W - 4)
-        me.y = clamp(me.y + dy * speed * dt, 22, H - 4)
-        // pick: the nearest berry you can see
-        if (input.pressed && s.stun <= 0) {
-          let best = null
-          for (const b of s.berries) {
-            const d = Math.hypot(b.x - me.x, b.y - me.y)
-            if (d < 7 && light(b.x) > 0.25 && (!best || d < best.d)) best = { b, d }
-          }
-          if (best) {
-            s.berries.splice(s.berries.indexOf(best.b), 1)
-            if (best.b.kind === 'blue') {
-              s.pail += 1
-              sound.play('leaf', { volume: 0.15, rate: 1.8 })
-              if (s.pail % 10 === 0) sound.chime(note(s.pail / 10 + 2), { volume: 0.05 })
-            } else {
-              s.pail = Math.max(0, s.pail - 1)
-              s.stun = 0.4
-              s.message = best.b.kind === 'red' ? 'A bunchberry: not for the pail.' : 'Not ripe yet.'
-            }
+
+        // the earth's field answers, a little behind
+        const w = wind()
+        s.w = w // as it actually arrives
+        const target = 9 * coupling(w)
+        s.activity += (target - s.activity) * Math.min(1, dt / 1.8)
+        if (night.letgo) {
+          s.store += Math.max(0, coupling(w) - 0.4) * dt
+          if (s.store > 1.6) {
+            s.store = 0
+            s.letgo = 1.6
+            say('Stored energy lets go: the lights surge south.', 2.5)
           }
         }
-        // the bear wanders, picking
-        const bear = s.bear
-        if ((bear.turn -= dt) <= 0) {
-          const a = rng() * Math.PI * 2
-          bear.vx = Math.cos(a) * 10
-          bear.vy = Math.sin(a) * 7
-          bear.turn = 2 + rng() * 3
+        s.letgo = Math.max(0, s.letgo - dt * 0.4)
+
+        // overhead, bright, clear, and the right colour: that counts
+        const counts = overhead() && bright(w) > 0.4 && s.activity > 2 && !clouded() && colourOk(w)
+        if (counts) s.held += dt
+        s.steady = counts ? s.steady + dt : 0
+        // the haunting: once, when you hold them just right, the curtains stoop low over the heath
+        if (s.haunt && !s.stooped && s.steady > 4) {
+          s.stooped = true
+          s.stoop = 2.6
         }
-        bear.x = clamp(bear.x + bear.vx * dt, 8, W - 8)
-        bear.y = clamp(bear.y + bear.vy * dt, 26, H - 6)
-        if (bear.x <= 8 || bear.x >= W - 8) bear.vx = -bear.vx
-        if (bear.y <= 26 || bear.y >= H - 6) bear.vy = -bear.vy
-        const near = Math.hypot(bear.x - me.x, bear.y - me.y) < 20
-        if (near && s.backAway <= 0 && light(me.x) > 0.3 && light(bear.x) > 0.3) {
-          // seen each other: back away, and leave some berries there
-          s.backAway = 1.2
-          const n = Math.min(3, s.pail)
-          s.pail -= n
-          for (let k = 0; k < n; k += 1) s.dropped.push({ x: me.x + (rng() - 0.5) * 6, y: me.y + (rng() - 0.5) * 4 })
-          s.message = 'The bear! You back away slowly.'
-          sound.play('leaf', { volume: 0.4, rate: 0.6 })
-        }
-        // the haunting: a pail on a rock, lit once; when the light comes round again, it's gone
-        const gp = s.ghostPail
-        if (gp && !gp.gone) {
-          const lit = light(gp.x) > 0.3
-          if (!gp.seen && lit) gp.seen = true
-          else if (gp.seen && !lit) gp.dark = true
-          else if (gp.dark && lit) gp.gone = true
-        }
-        if (s.berries.filter((b) => b.kind === 'blue').length < 12) s.berries.push(...scatter(10))
-        if (s.message && s.stun <= 0 && s.backAway <= 0 && rng() < dt / 2) s.message = ''
+        s.stoop = Math.max(0, s.stoop - dt)
+        if (s.t >= NIGHT) endNight()
       },
 
       draw(g, time) {
         g.drawImage(back, 0, 0)
-        // the curtains in the sky, and their light on the heath
-        for (let x = 0; x < W; x += 1) {
-          const l = light(x)
-          if (l <= 0) continue
-          const hue = Math.sin(x * 0.05 + time * 0.3) > 0 ? [80, 230, 150] : [120, 200, 220]
-          px(g, x, 0, `rgba(${hue.join(',')},${(l * 0.45).toFixed(2)})`, 1, 18 + Math.round(Math.sin(x * 0.2 + time) * 2))
-          px(g, x, 18, `rgba(${hue.join(',')},${(l * 0.12).toFixed(2)})`, 1, H - 18)
+        const w = wind()
+        const cx = curtainX(s.activity + s.letgo, s.night.heath)
+        const b = bright(w) * clamp((s.activity - 1) / 2, 0, 1)
+        const c = colours(w.speed)
+        // overhead: the faintest guide above you
+        const band = s.night.band + (aurora ? 3 : 0)
+        for (let y = 6; y < HEATH - 4; y += 6) {
+          px(g, OVER - band, y, 'rgba(200,210,230,0.08)')
+          px(g, OVER + band, y, 'rgba(200,210,230,0.08)')
         }
-        for (const b of [...s.berries, ...s.dropped.map((d) => ({ ...d, kind: 'blue' }))]) {
-          const l = light(b.x)
-          if (l < 0.2) continue
-          g.globalAlpha = clamp(l * 1.4, 0, 1)
-          px(g, b.x, b.y, b.kind === 'blue' ? '#5a70d8' : b.kind === 'red' ? '#d83a3a' : '#7ac850', 2, 2)
-          px(g, b.x - 1, b.y + 1, '#2a4a2a', 1, 1)
-          g.globalAlpha = 1
+        // the curtains: red high up, green lower, violet at the hem (lower, the faster the wind)
+        if (b > 0.05) {
+          const hem = 58 + Math.round(clamp(w.speed, 0, 1) * 14) + Math.round((s.stoop > 0 ? Math.sin((1 - s.stoop / 2.6) * Math.PI) : 0) * 16)
+          for (let x = Math.floor(cx - 16); x <= cx + 16; x += 1) {
+            if (x < 0 || x >= W) continue
+            const edge = 1 - Math.abs(x - cx) / 16
+            const fold = Math.sin(x * 0.45 + time * 1.3) * 0.5 + 0.5
+            const k = b * edge * (0.5 + 0.5 * fold)
+            // a ragged top, the rays reaching up to different heights and fading out
+            const top = 4 + Math.round(Math.abs(Math.sin(x * 0.37 + time * 0.4)) * 8 + Math.sin(x * 0.2 + time) * 2)
+            for (let y = top; y < hem; y += 1) {
+              const h = (y - top) / (hem - top) // 0 at the top, 1 at the hem
+              const [r, gg, bb, a] = h < 0.3 ? [230, 70, 90, c.red] : h < 0.85 ? [80, 230, 140, c.green] : [170, 110, 235, Math.max(c.violet, 0.2)]
+              // the red fades upward into the dark; the green blends into it
+              const fade = h < 0.3 ? (h / 0.3) ** 1.5 : h < 0.4 ? 0.6 + (h - 0.3) * 4 : 1
+              const alpha = k * a * (h < 0.3 ? 0.6 : 0.5) * fade
+              if (alpha > 0.02) px(g, x, y, `rgba(${r},${gg},${bb},${alpha.toFixed(2)})`)
+            }
+          }
+          glow(g, cx, HEATH - 2, 30, [80, 200, 140], 0.12 * b)
         }
-        // the bear: a dark shape, seen only in the light (and its eyes, faintly, when not)
-        const bear = s.bear
-        const bl = light(bear.x)
-        g.globalAlpha = clamp(0.15 + bl, 0, 1)
-        px(g, bear.x - 6, bear.y - 6, '#0a0806', 12, 6)
-        px(g, bear.x + (bear.vx > 0 ? 4 : -8), bear.y - 8, '#0a0806', 5, 4)
-        px(g, bear.x - 5, bear.y, '#0a0806', 2, 2)
-        px(g, bear.x + 3, bear.y, '#0a0806', 2, 2)
-        g.globalAlpha = 1
-        if (bl < 0.2 && Math.floor(time * 0.7) % 3 === 0) px(g, bear.x + (bear.vx > 0 ? 7 : -6), bear.y - 7, '#a8c890')
-        if (s.ghostPail && s.ghostPail.seen && !s.ghostPail.gone && light(s.ghostPail.x) > 0.3) {
-          px(g, 146, 28, '#3a3a40', 10, 4) // the rock
-          px(g, 148, 22, '#8a8a92', 6, 6) // the pail
-          px(g, 149, 23, '#5a70d8', 4, 2)
+        // clouds
+        for (const cl of s.clouds) {
+          for (let k = 0; k < 4; k += 1) glow(g, cl.x - cl.w / 2 + (k * cl.w) / 3, 24 + (k % 2) * 6, cl.w / 3, [24, 26, 34], 0.85)
         }
-        const me = s.me
-        shadeFigure(g, Math.round(me.x), Math.round(me.y), { alpha: clamp(0.45 + light(me.x), 0, 1) }) // starlight enough to see yourself by
-        glow(g, me.x, me.y - 5, 6, [200, 240, 220], 0.2 * light(me.x))
-        px(g, 4, H - 4, '#1a1a20', 40, 2)
-        px(g, 4, H - 4, '#a8c8e0', Math.round(40 * (1 - s.t / ROUND)), 2)
+        // you, on the heath, looking up
+        shadeFigure(g, OVER, HEATH + 4, { alpha: 0.6 + 0.4 * b })
+        // the dials
+        DIALS.forEach((key, row) => {
+          const y = Math.round(PANEL + 2 + row * 8.5)
+          const on = row === s.pick
+          if (on) px(g, 0, y - 1, 'rgba(232,220,192,0.08)', W, 7)
+          letters(g, LABELS[key], 2, y, on ? '#e8dcc0' : '#7a7060')
+          const [lo, hi] = ENDS[key]
+          letters(g, lo, BAR.x - 4 - lo.length * 4, y, 'rgba(200,190,170,0.5)')
+          letters(g, hi, BAR.x + BAR.w + 4, y, 'rgba(200,190,170,0.5)')
+          px(g, BAR.x, y + 2, '#2a2620', BAR.w, 1)
+          // where you've set it, and (fainter) where the wind actually is
+          px(g, BAR.x + Math.round(w[key] * (BAR.w - 1)), y, 'rgba(160,220,200,0.6)', 1, 5)
+          px(g, BAR.x - 1 + Math.round(s.dials[key] * (BAR.w - 1)), y, on ? '#f0e4c4' : '#a09478', 3, 5)
+        })
+        // nights held; the night's progress toward its goal, and toward dawn
+        for (let k = 0; k < Math.min(s.nights, 12); k += 1) px(g, 4 + k * 4, 3, '#7ae0a0', 2, 2)
+        px(g, W - 44, 3, '#1a1c22', 40, 2)
+        px(g, W - 44, 3, '#7ae0a0', Math.round(40 * clamp(s.held / s.night.goal, 0, 1)), 2)
+        px(g, W - 44, 6, '#1a1c22', 40, 1)
+        px(g, W - 44, 6, '#c8b898', Math.round(40 * clamp(s.t / NIGHT, 0, 1)), 1)
+        if (s.night.colour) {
+          const sw = { red: '#e0506a', green: '#60e090', violet: '#a870e8' }[s.night.colour]
+          px(g, W / 2 - 6, 2, sw, 12, 3)
+        }
       },
 
-      status: () => ({ score: s.pail, over: s.over, message: s.message || `${s.pail} in the pail` }),
+      status: () => {
+        if (s.over) return { score: s.score, over: true, message: s.message }
+        if (s.saidT) return { score: s.score, over: false, message: s.said }
+        const w = wind()
+        const cx = curtainX(s.activity + s.letgo, s.night.heath)
+        const band = s.night.band + (aurora ? 3 : 0)
+        const where =
+          s.activity < 1.5
+            ? 'No lights yet: the field must lean south.'
+            : clouded()
+              ? 'Clouds over the heath.'
+              : cx > OVER + band
+                ? 'The lights are low in the north.'
+                : cx < OVER - band
+                  ? 'The lights are sliding away south.'
+                  : !colourOk(w)
+                    ? `Overhead, but tonight wants ${s.night.colour}.`
+                    : 'Overhead!'
+        return { score: s.score, over: false, message: `Night ${s.n} · ${where}` }
+      },
       restart: reset,
       get debug() {
         return s
@@ -208,17 +340,30 @@ export const BY_NORTHLIGHT = {
     }
   },
 
-  /** The keepsake: your fullest pail. */
-  drawKeepsake(g, { pail = 0 }, w, h) {
-    const x = w / 2 - 10
-    const y = h / 2 - 8
-    g.fillStyle = '#8a8a92'
-    g.fillRect(x, y, 20, 16)
-    g.fillStyle = '#5a70d8'
-    const full = Math.min(1, pail / 120)
-    g.fillRect(x + 2, y + 2 + Math.round((1 - full) * 12), 16, Math.round(full * 12))
-    g.fillStyle = '#3a2414'
+  /** The keepsake: a strip of sky with a curtain for each night the lights came over (or, from before, your pail). */
+  drawKeepsake(g, { nights, pail = 0 }, w, h) {
+    if (nights == null) {
+      const x = w / 2 - 10
+      const y = h / 2 - 8
+      g.fillStyle = '#8a8a92'
+      g.fillRect(x, y, 20, 16)
+      g.fillStyle = '#5a70d8'
+      const full = Math.min(1, pail / 120)
+      g.fillRect(x + 2, y + 2 + Math.round((1 - full) * 12), 16, Math.round(full * 12))
+      return
+    }
+    g.fillStyle = '#0a1018'
+    g.fillRect(2, 2, w - 4, h - 4)
+    const n = Math.min(nights, 12)
+    for (let k = 0; k < n; k += 1) {
+      const x = 6 + k * ((w - 12) / Math.max(1, n))
+      for (let y = 6; y < h - 8; y += 1) {
+        g.fillStyle = y < 14 ? 'rgba(230,70,90,0.6)' : y < h - 14 ? 'rgba(80,230,140,0.7)' : 'rgba(170,110,235,0.6)'
+        g.fillRect(x + Math.round(Math.sin(y * 0.4 + k) * 1.5), y, 2, 1)
+      }
+    }
+    g.fillStyle = '#e8e0c8'
     g.font = '8px Georgia, serif'
-    g.fillText(String(pail), x + 24, y + 12)
+    g.fillText(String(nights), w - 14, h - 4)
   },
 }

@@ -12,6 +12,7 @@ import { makeRng } from './map/rng.js'
 import { themeOf } from './clearings.js'
 import { createShore } from './shore.js'
 import { placeSites } from './sites.js'
+import { gateFacing, gateLocal, pillarsOf } from './beyond.js'
 import { chooseHill } from './terrain.js'
 
 // Fall: evergreens hold their green; the broadleaves have turned, or stand bare.
@@ -98,7 +99,7 @@ export function layoutWoods(
     for (let i = 0; i < 4; i += 1) add(`reeds_${i % 2}`, l.x + rng.range(-2, 2), l.z + rng.range(-2, 2), 1.2)
   }
   // the minor places, at trail ends and out in the woods
-  for (const site of sites) stageSite(site, { rng, add, solid, ponds })
+  for (const site of sites) stageSite(site, { rng, add, solid, ponds, seed: woods.seed })
 
   for (const c of woods.clearings) stageClearing(c, { woods, rng, add, solid, ponds, hearths, clearOfPaths })
 
@@ -139,7 +140,8 @@ function stageShore(shore, { rng, add, solid }) {
 }
 
 /** One minor place's props (see SITE_KINDS in sites.js). */
-function stageSite({ kind, x, z }, { rng, add, solid, ponds }) {
+function stageSite(site, { rng, add, solid, ponds, seed }) {
+  const { kind, x, z } = site
   const around = (n, r, place, start = rng.range(0, Math.PI * 2)) => {
     for (let i = 0; i < n; i += 1) {
       const a = start + (i / n) * Math.PI * 2
@@ -173,11 +175,21 @@ function stageSite({ kind, x, z }, { rng, add, solid, ponds }) {
       add('well', x, z, 2.5)
       solid(x, z, 1.2)
       break
-    case 'arch':
-      // no solids: it always turns to face you, so you always walk through the opening
-      add('arch', x, z, 4.4)
-      for (let i = 0; i < 2; i += 1) add(`boulder_${i}`, ...near(3), 0.9)
+    case 'arch': {
+      // real stone now (drawn by gateway.js), standing the way it faces today: walk through its
+      // opening, or round it, but not through its pillars
+      site.yaw = gateFacing(seed, site.id)
+      for (const p of pillarsOf(site)) solid(p.x, p.z, p.r)
+      for (let i = 0; i < 2; i += 1) {
+        // a boulder or two, kept clear of the way through
+        const [bx, bz] = near(3)
+        const { along, across } = gateLocal(site, bx, bz)
+        const side = across < 0 ? -1 : 1
+        const out = Math.max(Math.abs(across), 2.8) * side
+        add(`boulder_${i}`, x + along * Math.cos(site.yaw) - out * Math.sin(site.yaw), z + along * Math.sin(site.yaw) + out * Math.cos(site.yaw), 0.9)
+      }
       break
+    }
     case 'chimney':
       add('chimney', x, z, 2.2)
       solid(x, z, 0.8)

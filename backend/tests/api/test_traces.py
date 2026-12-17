@@ -108,6 +108,13 @@ def test_the_woods_keep_seeds_acorns_and_ribbons(client, login):
     time.sleep(gap)
     assert client.post("/api/v1/games/traces", json={**acorns, "data": {"spots": [[30, 400]]}}, headers=me).status_code == 422
     time.sleep(gap)
+    # dropped on a branch of day 3's tree
+    assert client.post("/api/v1/games/traces", json={**acorns, "data": {"spots": [[64, 46, 3]]}}, headers=me).status_code == 200
+    time.sleep(gap)
+    assert client.post("/api/v1/games/traces", json={**acorns, "data": {"spots": [[64, 46, 0]]}}, headers=me).status_code == 422
+    time.sleep(gap)
+    assert client.post("/api/v1/games/traces", json={**acorns, "data": {"spots": [[64, 46, 2.5]]}}, headers=me).status_code == 422
+    time.sleep(gap)
     ribbon = {"game": "ribbons", "place": "site_5"}
     assert client.post("/api/v1/games/traces", json={**ribbon, "data": {"b": 3, "u": 0.42, "c": 1}}, headers=me).status_code == 200
     time.sleep(gap)
@@ -115,4 +122,7 @@ def test_the_woods_keep_seeds_acorns_and_ribbons(client, login):
     well = {"game": "wishingwell", "place": "site_2"}
     assert client.post("/api/v1/games/tally", json={**well, "amount": 7}, headers=me).json()["count"] == 7
     time.sleep(gap)
-    assert client.post("/api/v1/games/tally", json={**well, "amount": 11}, headers=me).status_code == 422
+    # (a deep run can bring back plenty of wishes, but not more than a round could)
+    assert client.post("/api/v1/games/tally", json={**well, "amount": 120}, headers=me).json()["count"] == 127
+    time.sleep(gap)
+    assert client.post("/api/v1/games/tally", json={**well, "amount": 401}, headers=me).status_code == 422

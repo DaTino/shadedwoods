@@ -3,15 +3,19 @@
     <p class="wg__title">{{ title }}</p>
     <template v-if="end">
       <p class="wg__line">{{ end.message }}</p>
-      <p class="wg__score">{{ end.score }}</p>
-      <p v-if="end.newBest" class="wg__best">Your best ever. It's in your journal.</p>
-      <p v-else-if="end.newToday" class="wg__best">Your best today.</p>
-      <p v-if="end.tonight != null" class="wg__tonight">Tonight's best here: {{ end.tonight }}</p>
+      <template v-if="!end.quiet">
+        <p class="wg__score">{{ end.score }}</p>
+        <p v-if="end.newBest" class="wg__best">Your best ever. It's in your journal.</p>
+        <p v-else-if="end.newToday" class="wg__best">Your best today.</p>
+        <p v-if="end.tonight != null" class="wg__tonight">Tonight's best here: {{ end.tonight }}</p>
+      </template>
+      <p v-else-if="end.kept" class="wg__best">{{ end.kept }}</p>
       <p class="wg__note">{{ note }}</p>
-      <p class="wg__hint">{{ again }}</p>
+      <p class="wg__hint">{{ end.again ?? again }}</p>
     </template>
     <template v-else>
       <p v-for="(line, i) in lines" :key="i" :class="i === 0 ? 'wg__line' : 'wg__sub'">{{ line }}</p>
+      <div v-if="lean != null" class="wg__lean" aria-hidden="true"><span class="wg__lean-mark" :class="{ 'wg__lean-mark--far': Math.abs(lean) > 0.6 }" :style="{ left: `${50 + Math.max(-1, Math.min(1, lean)) * 50}%` }" /></div>
       <div v-if="meter != null" class="wg__bar"><span class="wg__fill" :class="{ 'wg__fill--low': meter < 0.25 }" :style="{ width: `${Math.max(0, meter) * 100}%` }" /></div>
       <p class="wg__hint">{{ help }}</p>
     </template>
@@ -26,7 +30,9 @@ defineProps({
   lines: { type: Array, default: () => [] },
   /** 0–1, or null for none (time left, distance to go). */
   meter: { type: Number, default: null },
-  /** {message, score, newBest?, newToday?, tonight?} once a round is over. */
+  /** −1 (tipping left) … 1 (tipping right), or null for none: your balance (on a stepping stone). */
+  lean: { type: Number, default: null },
+  /** {message, score, newBest?, newToday?, tonight?} once a round is over (quiet: no score or bests; kept: a line instead). */
   end: { type: Object, default: null },
   help: { type: String, default: '' },
   note: { type: String, default: '' },
@@ -69,6 +75,36 @@ defineProps({
 .wg__score {
   font-size: 1.6rem;
   letter-spacing: 0.08em;
+}
+.wg__lean {
+  position: relative;
+  height: 0.45rem;
+  margin: 0.3rem auto 0.1rem;
+  width: 70%;
+  border-radius: 3px;
+  background: linear-gradient(90deg, rgba(122, 52, 20, 0.35), rgba(90, 61, 31, 0.12) 30%, rgba(90, 61, 31, 0.12) 70%, rgba(122, 52, 20, 0.35));
+  box-shadow: 0 0 0 1px #5a3d1f inset;
+}
+.wg__lean::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  bottom: -2px;
+  width: 1px;
+  background: #5a3d1f;
+}
+.wg__lean-mark {
+  position: absolute;
+  top: -3px;
+  width: 0.5rem;
+  height: calc(100% + 6px);
+  margin-left: -0.25rem;
+  border-radius: 2px;
+  background: #2b1a10;
+}
+.wg__lean-mark--far {
+  background: #9a2a12;
 }
 .wg__best {
   color: #7a4a12;

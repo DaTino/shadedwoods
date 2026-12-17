@@ -16,6 +16,7 @@
       @pointercancel="onOverlayPointer($event, false)"
     />
     <div v-if="flash" :key="flash.id" class="tw__flash" :style="{ '--flash': flash.color }" aria-hidden="true" />
+    <div v-if="veil > 0" class="tw__veil" :style="{ opacity: veil }" aria-hidden="true" />
 
     <p v-if="failed" class="tw__failed">{{ failed }}</p>
 
@@ -183,6 +184,7 @@
       :title="WOODS_META[woodsGame].title"
       :lines="woodsLines"
       :meter="woodsMeter"
+      :lean="WOODS_PLAY[woodsGame] ? (woodsHud.lean ?? null) : null"
       :end="woodsHud.end"
       :help="WOODS_META[woodsGame].help"
       :note="WOODS_META[woodsGame].fieldNote"
@@ -239,6 +241,7 @@ import { makeRoom } from './labels.js'
 import { seatedView } from './seat.js'
 import { createBests } from './games/bests.js'
 import { journalFor, markFound, practiceStorage, recordRound } from './games/journal.js'
+import { createGateway } from './gateway.js'
 import { createLeafBoats, LEAF_BOATS } from './games/leafboats.js'
 import { BE_THE_SCARECROW, createScarecrow } from './games/scarecrow.js'
 import { createSteppingStones, STEPPING_STONES } from './games/steppingstones.js'
@@ -303,6 +306,7 @@ const here = ref(null) // the clearing you're standing in
 const atSummit = ref(false)
 const banner = ref(null)
 const flash = ref(null)
+const veil = ref(0) // the mist, as you fall from the Far Bluff
 const caption = ref('')
 const mapOpen = ref(false)
 const toolsOpen = ref(false)
@@ -332,7 +336,7 @@ const woodsGame = ref(null) // 'stars' | 'leafboats' | one of WOODS_PLAY, while 
 const WOODS_PLAY = { stillness: STILLNESS, scarecrow: BE_THE_SCARECROW, steppingstones: STEPPING_STONES }
 const WOODS_META = { stars: STARS, leafboats: LEAF_BOATS, ...WOODS_PLAY }
 /** The arcade, carrying you to a woods game at a minor place: make sure today's woods have one. */
-const SITE_FOR_PLAY = { stillness: 'bench', scarecrow: 'scarecrow' }
+const SITE_FOR_PLAY = { stillness: 'bench', scarecrow: 'scarecrow', gate: 'arch' }
 const woodsHud = shallowRef(null)
 const woodsIntro = ref(null) // a woods game's title screen, before it starts: {game, title, help}
 const overlayEl = ref(null)
@@ -463,6 +467,7 @@ function spawnPoint(woods, layout, id) {
 }
 
 function build() {
+  world?.gateway?.dispose()
   world?.skipping?.dispose()
   world?.stars?.dispose()
   world?.leafboats?.dispose()
@@ -539,10 +544,31 @@ function build() {
   world.leafboats = createLeafBoats({ scene: view.scene, terrain, woods, sound: audio, traces: traces.value, day: day.value, finish: (r) => finishWoods('leafboats', woodsSpot?.place, r) })
   const finishAt = (id) => (r) => finishWoods(id, woodsSpot?.place, r)
   world.play = {
-    stillness: createStillness({ terrain, woods, sound: audio, finish: finishAt('stillness') }),
-    scarecrow: createScarecrow({ terrain, sound: audio, finish: finishAt('scarecrow') }),
+    stillness: createStillness({
+      scene: view.scene,
+      terrain,
+      woods,
+      sound: audio,
+      day: day.value,
+      heard: () => journalFor('stillness', day.value, journalStorage).best?.keepsake?.tales ?? [],
+      finish: (r) => finishWoods('stillness', null, r), // (a tale heard goes in the journal, not tonight's bests)
+    }),
+    scarecrow: createScarecrow({ terrain, sound: audio, day: day.value, finish: finishAt('scarecrow') }),
     steppingstones: createSteppingStones({ terrain, woods, crossings: view.crossings, sound: audio, finish: finishAt('steppingstones') }),
   }
+  world.gateway = createGateway({
+    world,
+    uniforms,
+    res: post.material.uniforms.uLowRes.value,
+    hooks: {
+      banner: bannerFor,
+      sound: audio,
+      finish: (r) => finishWoods('gate', null, r),
+      kindsEver: () => journalFor('gate', day.value, journalStorage).best?.keepsake?.kinds ?? [],
+      found: () => markFound('gate', journalStorage),
+    },
+  })
+  world.gateway?.resize(lowRes.width, lowRes.height)
   world.cairns = cairnSpots({ shore, stream: woods.stream, summit: layout.summit })
   world.traceView = createTraceView({ scene: view.scene, traces: traces.value, terrain, shore, stream: woods.stream, cairns: world.cairns })
   tracesAt = -Infinity
@@ -654,6 +680,7 @@ function resize() {
   const lw = Math.ceil(w / scale)
   const lh = Math.ceil(h / scale)
   lowRes.setSize(lw, lh)
+  world?.gateway?.resize(lw, lh)
   overlay.value = { w: lw, h: lh, scale }
   post.material.uniforms.uLowRes.value.set(lw, lh)
   camera.aspect = lw / lh
@@ -895,12 +922,16 @@ function updateDynamic() {
   }
   const playing = world.play?.[woodsGame.value]
   if (playing) playing.update(frameDt, { taps: woodsInput.taps, pressed: woodsInput.pressed, held: woodsHeld() }, dyn)
-  for (const g of Object.values(world.play ?? {})) g.ambient?.(frameDt, dyn, { x: cam.x, z: cam.z })
+  for (const g of Object.values(world.play ?? {})) g.ambient?.(frameDt, dyn, { x: cam.x, z: cam.z, yaw: cam.yaw })
   world.traceView.update(dyn, { x: cam.x, z: cam.z }, time, light.day) // cairns left standing, lanterns on the lake
+  world.gateway?.drawWoods(dyn, time)
   dyn.commit()
 }
 
 const tintCache = new Map()
+/** Whoever you're walking as: in the woods, or over on the Far Bluff. */
+const walkerNow = () => (world?.gateway?.active ? world.gateway.walk : world?.ctrl)
+
 function hexTint(hex) {
   if (!tintCache.has(hex)) tintCache.set(hex, rgb01(hex))
   return tintCache.get(hex)
@@ -1079,7 +1110,14 @@ function frame(t) {
   }
   const playing = cabinet.value || skipHud.value.active || journalOpen.value || woodsGame.value || woodsIntro.value
   if (skipHud.value.active && (input.forward || input.turn || input.strafe)) stopSkipping() // walking away stops it
-  const st = ctrl.update(dt, mapOpen.value || playing || seated.value ? {} : input)
+  const gw = world.gateway
+  const walker = gw?.active ? gw.walk : ctrl
+  const before = { x: walker.state.x, z: walker.state.z }
+  walker.update(dt, mapOpen.value || playing || seated.value || gw?.view ? {} : input)
+  gw?.afterMove(dt, ctrl.state, before, { when: skyClock, place: place() })
+  if (gw?.takeJump()) camY = null // crossed over: no easing from where you were
+  const beyond = !!gw?.active
+  const st = beyond ? gw.walk.state : ctrl.state
   if (woodsGame.value === 'stars') {
     // look up toward the figure
     const look = world.stars.look
@@ -1095,15 +1133,15 @@ function frame(t) {
     world.skipping.update(dt, { pressed: skipPressed })
     skipPressed = false
   }
-  if (t - promptAt > 150 && !playing) {
+  if (t - promptAt > 150 && !playing && !beyond) {
     promptAt = t
     gamePrompt.value = seated.value ? null : findGame()
     clearingGame.value = seated.value ? clearingGameAt(seated.value, light.day) : null
   }
   const lookKeys = (k('KeyR') || k('PageUp') ? 1 : 0) - (k('KeyF') || k('PageDown') ? 1 : 0)
-  if (lookKeys && !seated.value) ctrl.lookBy(lookKeys * 1.2 * dt)
+  if (lookKeys && !seated.value) walker.lookBy(lookKeys * 1.2 * dt)
 
-  const eye = terrain.height(st.x, st.z) + EYE_HEIGHT + Math.sin(st.bob) * 0.07
+  const eye = (beyond ? gw.groundAt(st.x, st.z) : terrain.height(st.x, st.z)) + EYE_HEIGHT + Math.sin(st.bob) * 0.07
   camY = camY === null ? eye : camY + (eye - camY) * Math.min(1, dt * 12)
   camera.position.set(st.x, camY, st.z)
   camera.rotation.set(st.pitch, -st.yaw - Math.PI / 2, 0)
@@ -1119,6 +1157,11 @@ function frame(t) {
     camera.position.set(...playView.from)
     camera.lookAt(...playView.at)
   }
+  if (gw?.view) {
+    // over the edge of the Far Bluff, falling
+    camera.position.set(...gw.view.from)
+    camera.lookAt(...gw.view.at)
+  }
 
   if (!leafView && !playView) settle(dt)
   camera.getWorldDirection(ahead)
@@ -1126,7 +1169,7 @@ function frame(t) {
 
   advanceSky(dt)
   const fog = applyAtmosphere()
-  world.view.sky.update(sky, light, camera.position, time, fog)
+  world.view.sky.update(sky, light, beyond ? gw.woodsEye(camera) : camera.position, time, fog)
   world.view.sky.setAurora(auroraNow(st))
 
   company.value.update(dt, here.value, { x: st.x, z: st.z })
@@ -1141,20 +1184,30 @@ function frame(t) {
   uniforms.uCam.value.copy(camera.position)
   uniforms.uTime.value = time
 
-  renderer.setRenderTarget(lowRes)
-  renderer.render(world.view.scene, camera)
+  if (gw) gw.render(renderer, camera, lowRes, { when: skyClock, place: place(), sky, light, fog, time, dt })
+  else {
+    renderer.setRenderTarget(lowRes)
+    renderer.render(world.view.scene, camera)
+  }
   renderer.setRenderTarget(null)
   renderer.render(post.scene, post.camera)
+  veil.value = Math.max(gw?.veil ?? 0, world.play?.[woodsGame.value]?.veil ?? 0) // (crossing to the bluff; or something walking through the scarecrow)
   if (woodsGame.value === 'stars') playStars(dt)
   if (woodsHud.value?.end && (woodsInput.pressed || woodsInput.pointer?.tapped)) replayWoods()
   woodsInput.pressed = false
   woodsInput.taps.clear()
   if (woodsInput.pointer) woodsInput.pointer.tapped = false
 
-  checkPlaces()
-  placeLabels()
+  if (beyond || world.play?.[woodsGame.value]?.view) {
+    // over there, the woods' names and places are far away; and looking out through the scarecrow's eyes (or from the bench, or the stones), they'd only be in the way
+    for (const el of labelNodes.values()) el.style.display = 'none'
+    caption.value = ''
+  } else {
+    checkPlaces()
+    placeLabels()
+  }
 
-  if (!world.lastReveal || Math.hypot(st.x - world.lastReveal.x, st.z - world.lastReveal.z) > 1.5) {
+  if (!beyond && (!world.lastReveal || Math.hypot(st.x - world.lastReveal.x, st.z - world.lastReveal.z) > 1.5)) {
     mapView.reveal(st.x, st.z, 24)
     world.lastReveal = { x: st.x, z: st.z }
   }
@@ -1272,7 +1325,11 @@ function openGame(game) {
     dayLight: light.day, // the games that change after dark keep the woods' hours
     ...(game.id === 'runebreak'
       ? { net: company.value.runebreakNet() }
-      : game.id === 'darkness'
+      : game.id === 'toadstool'
+        ? { net: company.value.toadstoolNet() }
+        : game.id === 'foxfire'
+        ? { net: company.value.foxfireNet() }
+        : game.id === 'darkness'
         ? { shades: 1 + company.value.occupancy(here.value?.id) }
         : game.id === 'rowing'
           ? { landing: props.landing }
@@ -1331,7 +1388,9 @@ function stopWoodsGame() {
     tracesAt = -Infinity
   }
   if (woodsGame.value === 'leafboats') world.leafboats.stop()
+  const landed = world.play?.[woodsGame.value]?.landed // (swept down the stream: you walk on from where you washed up)
   world.play?.[woodsGame.value]?.stop()
+  if (landed) Object.assign(world.ctrl.state, { x: landed.x, z: landed.z, yaw: landed.yaw, pitch: 0 })
   woodsGame.value = null
   woodsHud.value = null
   keys.clear()
@@ -1430,6 +1489,11 @@ function carryTo(id) {
       break
     }
     bannerFor('A sandy beach', 'carried here from the arcade', 4000)
+  } else if (id === 'gate' && world.gateway) {
+    const g = world.gateway.gate
+    put(g.x - Math.cos(g.yaw) * 6, g.z - Math.sin(g.yaw) * 6, g.yaw)
+    setMoment('dusk')
+    bannerFor('The Gate to Nowhere', 'carried here from the arcade, at dusk', 4000)
   } else if (SITE_FOR_PLAY[id]) {
     const site = layout.sites.find((s) => s.kind === SITE_FOR_PLAY[id])
     if (site) {
@@ -1694,8 +1758,8 @@ function onPointerMove(e) {
   if (e.pointerType === 'touch' && e.pointerId === touch.id) {
     const clamp = (v) => Math.max(-1, Math.min(1, v))
     if (touch.look) {
-      world?.ctrl.turnBy((e.clientX - touch.x) * 0.006)
-      world?.ctrl.lookBy(-(e.clientY - touch.y) * 0.006)
+      walkerNow()?.turnBy((e.clientX - touch.x) * 0.006)
+      walkerNow()?.lookBy(-(e.clientY - touch.y) * 0.006)
       touch.x = e.clientX
       touch.y = e.clientY
     } else {
@@ -1703,8 +1767,8 @@ function onPointerMove(e) {
       touch.turn = clamp((e.clientX - touch.x) / 90)
     }
   } else if (drag && world) {
-    world.ctrl.turnBy((e.clientX - drag.x) * 0.0055)
-    world.ctrl.lookBy(-(e.clientY - drag.y) * 0.0045)
+    walkerNow()?.turnBy((e.clientX - drag.x) * 0.0055)
+    walkerNow()?.lookBy(-(e.clientY - drag.y) * 0.0045)
     drag = { x: e.clientX, y: e.clientY }
   }
 }
@@ -1773,6 +1837,7 @@ onUnmounted(() => {
   world?.leafboats?.dispose()
   Object.values(world?.play ?? {}).forEach((g) => g.dispose())
   world?.traceView?.dispose()
+  world?.gateway?.dispose()
   audio.stopAll()
   world?.view.dispose()
   lowRes?.dispose()
@@ -1954,6 +2019,12 @@ button[aria-pressed='true'] {
   letter-spacing: 0.04em;
   color: #cfcbe8;
   text-shadow: 0 1px 6px #000;
+}
+.tw__veil {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, #e4e8ec 0%, #c8ced6 60%, #aab2bc 100%);
 }
 .tw__flash {
   position: absolute;

@@ -20,6 +20,7 @@
           </p>
           <p v-else class="jr__blank">Found, but not yet played to the end. {{ game.where }}</p>
           <p class="jr__note">{{ game.fieldNote }}</p>
+          <p v-for="line in linesOf(game)" :key="line" class="jr__credit">{{ line }}</p>
         </div>
       </section>
     </article>
@@ -41,6 +42,8 @@ const emit = defineEmits(['close'])
 
 const canvases = {}
 const show = (game, n) => (game.showScore ? game.showScore(n) : n)
+/** Lines some games keep under their keepsake (whose story a tale is, for one). */
+const linesOf = (game) => game.keepsakeLines?.(entries[game.id].best?.keepsake) ?? []
 const entries = reactive(Object.fromEntries(props.games.map((g) => [g.id, journalFor(g.id, props.day, props.storage)])))
 /** Only the games you've found: the rest stay a surprise. */
 const found = props.games.filter((g) => entries[g.id].found)
@@ -76,6 +79,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKey, true))
   place-items: center;
   background: rgba(2, 3, 10, 0.55);
   z-index: 20;
+}
+.jr__credit {
+  margin: 0.2rem 0 0;
+  font-size: 0.78rem;
+  font-style: italic;
+  opacity: 0.85;
 }
 .jr__page {
   width: min(34rem, calc(100vw - 2rem));

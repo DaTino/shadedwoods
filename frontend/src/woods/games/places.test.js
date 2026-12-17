@@ -37,7 +37,8 @@ test('each clearing has its own game for those sitting in it, and some need the 
   assert.equal(clearingGameAt('clearing_5', NOON).available, false)
   assert.equal(clearingGameAt('clearing_5', MIDNIGHT).available, true)
   assert.equal(clearingGameAt('clearing_8', NOON).available, false) // the lamps, at dusk
-  assert.equal(clearingGameAt('clearing_9', NOON), null) // (Dimwater Reach has its pool to skip stones on)
+  assert.equal(clearingGameAt('clearing_9', NOON).id, 'toadstool') // (Toadstool Hop, in Dimwater Reach's pool)
+  assert.equal(clearingGameAt('clearing_9', NOON).available, false, 'the caps only glow at night')
   assert.equal(clearingGameAt(null, NOON), null)
   // the Old Burn's vine and the Drowned Wood's fishing, at any hour
   for (const [id, game] of [['clearing_20', 'embervine'], ['clearing_11', 'fishing']]) {

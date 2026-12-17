@@ -12,7 +12,8 @@ from redis.exceptions import WatchError
 from app.redis_client.client import get_redis
 from app.services import woods_service
 
-# Games whose scores clients may report (Runebreak's are kept by the server, which runs its rounds).
+# Games whose scores clients may report (Runebreak's, Toadstool Hop's and Foxfire's are kept by the
+# server, which runs their rounds).
 # (Mirrored as `cap` in the frontend's games/registry.js.)
 CLIENT_SCORED = {
     "stars": 20_000,
@@ -25,7 +26,6 @@ CLIENT_SCORED = {
     "darkness": 3_000,
     "rowing": 10_000,
     "cairn": 5_000,
-    "ringdance": 50_000,
     "twolights": 20_000,
     "woodpile": 100_000,
     "statues": 2_000,
@@ -35,32 +35,33 @@ CLIENT_SCORED = {
     "fiddleheads": 30_000,
     "lamplighter": 30_000,
     "lastplanks": 20_000,
-    "topofstone": 3_000,
+    "topofstone": 10_000,
     "windsand": 10_000,
     "wayout": 2_400,
-    "upstream": 2_500,
-    "northlight": 400,
-    "letgo": 2_000,
+    "upstream": 20_000,
+    "northlight": 20_000,
+    "letgo": 20_000,
     "whispers": 200,
     "echo": 10_000,
-    "foxfire": 1_300,  # fewer touches, higher
     "howl": 500,
     "rubbing": 10_000,
-    "cache": 500,
+    "cache": 10_000,
     "candle": 50_000,
     "underlog": 10_000,
-    "wishingwell": 500,
+    "wishingwell": 10_000,
     "gate": 10_000,
     "paths": 10_000,
     "stillness": 3_000,
-    "bellrope": 1_000,
+    "bellrope": 10_000,
     "ribbons": 600,
     "owlglide": 5_000,
     "scarecrow": 10_000,
     "birches": 200,
+    "ringnight": 500,
     "steppingstones": 2_000,
 }
-ALL_GAMES = set(CLIENT_SCORED) | {"runebreak"}
+SERVER_SCORED = {"runebreak", "toadstool", "foxfire"}  # played together; the server runs the rounds and keeps the scores
+ALL_GAMES = set(CLIENT_SCORED) | SERVER_SCORED
 PLACE_RE = re.compile(r"^[a-z0-9_:-]{1,40}$")
 BEST_TTL_SECONDS = 36 * 3600  # outlives the day; the key changes when the woods regrow anyway
 SUBMIT_GAP_SECONDS = 1

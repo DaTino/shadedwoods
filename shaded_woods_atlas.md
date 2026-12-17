@@ -46,7 +46,7 @@ day's nine (in the middle cell, if it isn't already there) and starts you there 
 | 6 | `clearing_6` | Bramble Edge | a lantern hangs among the thorns | a hanging lantern | thorn | brambles | The Bramble Run | Built |
 | 7 | `clearing_7` | Elder Boughhall | an old tree holds the way open | a lantern under the elder, gold leaves | gold leaf | lanterns | The Golden Fall | Built |
 | 8 | `clearing_8` | Veilwood | the trees stand in rows into the mist | a lamp post at the end of an avenue | pale | posts | none | Built |
-| 9 | `clearing_9` | Dimwater Reach | the water carries the lantern light | a lamp post by a pool, on the shore | shore | reeds | Skipping Stones (its pool) | Built |
+| 9 | `clearing_9` | Dimwater Reach | the water carries the lantern light | a lamp post by a pool, on the shore | shore | reeds | Toadstool Hop (night, in its pool) | Built |
 | 10 | `clearing_10` | Tamarack Fen | the needles turn gold, then let go | a lamp at the end of a boardwalk | fen: sphagnum, black water | tamaracks | none | Built |
 | 11 | `clearing_11` | The Drowned Wood | the trees stand in the water that drowned them | a fire on the beaver dam (a heron that never moves) | mud and sticks | gnawed stumps | none | Built |
 | 12 | `clearing_12` | The Carried Stone | the ice carried it here, and never came back for it | a fire in the lee of a glacial boulder | bracken | boulders | none | Built |
@@ -114,12 +114,12 @@ paths. Days without a kind have no games there.
 | Kind | Name | Its line | Glows / moving | Trail end | Games here | Status |
 |---|---|---|---|---|---|---|
 | `stone` | The Standing Stone | furred with moss, and older than the paths | | ✓ | none | Built |
-| `mushrooms` | The Mushroom Ring | pale caps in a perfect circle | | ✓ | The Ring Dance (night) | Built |
+| `mushrooms` | The Mushroom Ring | pale caps in a perfect circle | | ✓ | A Night in the Ring (night) | Built |
 | `hollow` | The Hollow Oak | wide enough to sit inside, out of the wind | | ✓ | none | Built |
 | `shrine` | The Little Shrine | someone still keeps one candle lit | candlelight | ✓ | none | Built |
 | `log` | The Fallen Oak | soft with moss, and full of small lives | | ✓ | none | Built |
 | `well` | The Old Well | still holding water, and the moon in it | | ✓ | none | Built |
-| `arch` | The Gate to Nowhere | a stone arch, standing alone | | | none | Built |
+| `arch` | The Gate to Nowhere | a stone arch, standing alone | | | none (a gate to the Far Bluff, from its back) | Built |
 | `chimney` | The Lone Chimney | it stands where a cottage was | | | The Woodpile (dusk or night) | Built |
 | `graves` | The Nameless Stones | three leaning stones, their names worn away | wisps | | Statues | Built |
 | `signpost` | The Blank Signpost | its arms have weathered blank; the paths here move | | | none | Built |
@@ -161,50 +161,51 @@ you click or press Space (playing again after a round skips it). Playtest them a
 | # | Game | id | Where | When | Plays in | Together | Status |
 |---|---|---|---|---|---|---|---|
 | 1 | Join the Stars | `stars` | Moonrise Knoll | dark enough for stars | the 3D woods (the real sky) | Lines traced tonight glow in everyone's sky | Built |
-| 2 | Skipping Stones | `skipping` | sandy or shingle beaches; Dimwater Reach's pool | any time | the 3D woods (the lake) | Tonight's best on each stretch of beach | Built |
+| 2 | Skipping Stones | `skipping` | sandy or shingle beaches | any time | the 3D woods (the lake) | Tonight's best on each stretch of beach | Built |
 | 3 | Leaf Boats | `leafboats` | any footbridge | any time | the 3D woods (the stream) | Ghost leaves, at least an hour old | Built |
 | 4 | Wisp Line | `wisps` | Twilight Grove | any time | inset screen | The same mist for everyone there | Built |
 | 5 | Moth to the Lantern | `moth` | The Left Lantern | night | inset screen | Tonight's best | Built |
-| 6 | The Bramble Run | `bramble` | Bramble Edge | any time | inset screen | Today's maze for everyone | Built |
+| 6 | The Bramble Run | `bramble` | Bramble Edge | any time | inset screen | Today's four thickets for everyone | Built |
 | 7 | Runebreak | `runebreak` | Stone Circle | any time | inset screen | Live co-op: the rim shared out in arcs | Built |
-| 8 | The Golden Fall | `goldenfall` | Elder Boughhall | any time | inset screen | One fall for everyone; tonight's catch lights the elder's lanterns | Built |
+| 8 | The Golden Fall | `goldenfall` | Elder Boughhall | any time | inset screen | Today's levels for everyone; tonight's catch lights the elder's lanterns | Built |
 | 9 | Hold Back the Dark | `darkness` | Deep Shade | night | inset screen | The same waves; more shades, more sides | Built |
 | 10 | Night Rowing | `rowing` | your own boat | any time | inset screen | A lantern you bring back floats near your landing | Built |
 | 11 | Cairn | `cairn` | boulder shores; beside the knoll's cairn | any time | inset screen | Your tallest cairn of the day stands there | Built |
-| 12 | The Ring Dance | `ringdance` | The Mushroom Ring | night | inset screen | Today's tune for everyone | Built |
+| 12 | Toadstool Hop | `toadstool` | Dimwater Reach | night | inset screen | Played live, together | Built |
 | 13 | Two Lights | `twolights` | The Mirror Pool | night | inset screen | Tonight's best | Built |
 | 14 | The Woodpile | `woodpile` | The Lone Chimney | dusk or night | inset screen | Today's logs, in the same order | Built |
 | 15 | Statues | `statues` | The Nameless Stones | any time | inset screen | Tonight's best | Built |
-| 16 | Firefly Jar | `fireflyjar` | Mossy Clearing | night | inset screen | One swarm; tonight's jars warm the pool's light | Built |
+| 16 | Firefly Jar | `fireflyjar` | Mossy Clearing | night | inset screen | Tonight's codes for everyone; tonight's jars warm the pool's light | Built |
 | 17 | The Ember Vine | `embervine` | The Old Burn | any time; best at night | inset screen | Everyone who starts in the same round jumps the same vine | Built |
 | 18 | Still Water | `fishing` | The Drowned Wood | any time; best at dusk and night | inset screen | Tonight's biggest fish here | Built |
 | 19 | Fiddleheads | `fiddleheads` | Fern Hollow | any time | inset screen | Tonight's best | Built |
 | 20 | The Lamplighter | `lamplighter` | Veilwood | at dusk or night | inset screen | Tonight's best | Built |
 | 21 | The Last Planks | `lastplanks` | Tamarack Fen | any time | inset screen | Each crossing is the same fen for everyone today | Built |
-| 22 | Top of the Stone | `topofstone` | The Carried Stone | any time; slicker after dark | inset screen | Today's holds are the same for everyone | Built |
+| 22 | Top of the Stone | `topofstone` | The Carried Stone | any time; slicker after dark | inset screen | Today's stones are the same for everyone | Built |
 | 23 | What the Wind Uncovers | `windsand` | Ghost Forest | any time | inset screen | Tonight's best | Built |
 | 24 | The Way Out | `wayout` | Cedar Tangle | any time | inset screen | Tonight's best | Built |
 | 25 | Upstream | `upstream` | Hemlock Falls | any time | inset screen | Today's falls are the same for everyone | Built |
-| 26 | By Northlight | `northlight` | Northlight Heath | at night | inset screen | Brighter on nights the aurora is out over the woods | Built |
+| 26 | By Northlight | `northlight` | Northlight Heath | at night | inset screen | The lights come more easily on nights the aurora is out over the woods | Built |
 | 27 | Let Go | `letgo` | Seedsilk Meadow | any time | inset screen | Milkweed shoots where tonight's seeds came down | Built |
 | 28 | Whispers | `whispers` | Whispering Beeches | any time | inset screen | Tonight's best | Built |
 | 29 | Echo | `echo` | Coldbreath Sink | at dusk or night | inset screen | Tonight's best | Built |
-| 30 | Foxfire | `foxfire` | Foxfire Clearing | at night | inset screen | Today's tangle for everyone; tonight's fewest touches | Built |
+| 30 | Threads in the Log | `foxfire` | Foxfire Clearing | at night | inset screen | Played live: everyone in the clearing grows through the same log | Built |
 | 31 | Call and Answer | `howl` | Howling Ridge | at night | inset screen | Shades who start in the same minute hear the same howls | Built |
 | 32 | The Rubbing | `rubbing` | The Standing Stone | any time | inset screen | Tonight's best | Built |
-| 33 | The Cache | `cache` | The Hollow Oak | any time | inset screen | Acorns other shades forgot tonight are still in the ground | Built |
+| 33 | The Cache | `cache` | The Hollow Oak | any time | inset screen | Acorns other shades dropped today are still on the branches | Built |
 | 34 | Keep the Candle | `candle` | The Little Shrine | at night | inset screen | Tonight's best | Built |
 | 35 | Under the Log | `underlog` | The Fallen Oak | any time | inset screen | Tonight's best | Built |
-| 36 | The Wishing Well | `wishingwell` | The Old Well | any time | inset screen | Tonight's acorns in the bucket, as a tally on the rim | Built |
-| 37 | Through the Gate | `gate` | The Gate to Nowhere | any time | inset screen | Tonight's best | Built |
+| 36 | The Wishing Well | `wishingwell` | The Old Well | any time | inset screen | Tonight's wishes brought back up, as a tally on the rim | Built |
+| 37 | Through the Gate | `gate` | The Gate to Nowhere | any time | in the woods | Alone over there | Built |
 | 38 | The Moving Paths | `paths` | The Blank Signpost | any time | inset screen | Tonight's best | Built |
-| 39 | Stillness | `stillness` | A Quiet Bench | at dusk or night | the 3D woods | Tonight's best | Built |
-| 40 | The Bell Rope | `bellrope` | The Bell Oak | any time | inset screen | Tonight's best | Built |
+| 39 | Stillness | `stillness` | A Quiet Bench | at dusk or night | the 3D woods | Tonight's tale, the same for everyone | Built |
+| 40 | The Carillon | `bellrope` | The Bell Oak | any time | inset screen | Tonight's tune, the same for everyone | Built |
 | 41 | Ribbon Toss | `ribbons` | The Wishing Tree | any time | inset screen | Ribbons tied tonight stay on the tree | Built |
-| 42 | Owl's Glide | `owlglide` | The Owl's Pine | at night | inset screen | Tonight's best | Built |
-| 43 | Be the Scarecrow | `scarecrow` | The Scarecrow | at dusk or night | the 3D woods | Tonight's best | Built |
+| 42 | Owl's Glide | `owlglide` | The Owl's Pine | at night | inset screen | Tonight's six stretches, the same for everyone | Built |
+| 43 | Be the Scarecrow | `scarecrow` | The Scarecrow | at dusk or night | the 3D woods | Tonight’s seven waves, the same for everyone | Built |
 | 44 | Seven Birches | `birches` | The Birch Ring | any time | inset screen | Tonight's best | Built |
 | 45 | Stepping Stones | `steppingstones` | The stream's stepping stones | any time | the 3D woods | Tonight's best | Built |
+| 46 | A Night in the Ring | `ringnight` | The Mushroom Ring | at night | inset screen | Tonight's five nights, the same for everyone | Built |
 
 The clearings and minor places come and go with the day, and so do their games: a game at The
 Old Burn, say, is only there on days the Old Burn is one of the nine. Stepping Stones needs a
@@ -234,6 +235,5 @@ The smoke test (`games.test.js`) plays every inset-screen game in the registry a
 
 ## Where the games are
 
-Every place in the woods has a game: all twenty-two clearings but Dimwater Reach (which has its
-pool for skipping stones), every kind of minor place, the knoll, the beaches, the boulder shores,
+Every place in the woods has a game: all twenty-two clearings, every kind of minor place, the knoll, the beaches, the boulder shores,
 your boat, the footbridges and the stepping stones.

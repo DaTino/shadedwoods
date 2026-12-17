@@ -1,12 +1,16 @@
 /**
  * Night Rowing (from your boat, wherever you landed). Push off and row: alternate left and right
- * in rhythm to keep moving; pull twice on one side to turn. Pass between rocks, drifting logs and
- * fog banks, and gather the floating lanterns. The farther out, the rougher the water, and your
- * boat's lantern is burning down. Turn back in time.
+ * in rhythm to keep moving; pull twice on one side to turn. Pass between rocks and drifting logs,
+ * and gather the floating lanterns. The farther out, the rougher the water, and your boat's lantern
+ * is burning down. Turn back in time.
+ *
+ * Fog banks sit low on the water: dark rolling clouds you can see coming, to row round or into.
+ * Inside, you see only a little way ahead, but that's where lanterns gather, glimmering through
+ * the fog, along with the odd rock. Every lantern you've gathered lets you see further through fog.
  *
  * Together: bring back a lantern and one is set on the water near your landing, for anyone on the
  * shore to see tonight. Anonymous.
- * The haunting: out in the fog, an empty boat rows alongside you, its oars moving.
+ * The haunting: in the fog, an empty boat rows alongside you, its oars dipping in time with yours.
  */
 import { banded, clamp, glow, paint, px } from './kit.js'
 
@@ -17,6 +21,14 @@ const CAM = 1.2
 const F = 100
 const VIEW = 46
 const KNOCKS = 3
+const FOG_MURK = [30, 36, 50] // the fog's own colour: dim, not bright
+
+/** How far ahead you can see inside fog, with this many lanterns gathered (lengths). */
+export const fogSight = (lanterns) => Math.min(VIEW, 9 + lanterns * 5)
+/** How thick a fog bank looks from outside, with this many lanterns gathered: 0 clear … 1 solid. */
+export const fogThickness = (lanterns) => Math.max(0.3, 0.88 - lanterns * 0.11)
+/** The fog bank you're in, if any. */
+export const inFog = (things, x, z) => things.find((t) => t.kind === 'fog' && z >= t.z && z <= t.z + t.depth && Math.abs(x - t.x) <= t.w) ?? null
 
 function sky() {
   return paint(W, HORIZON, (x, y) => {
@@ -24,6 +36,55 @@ function sky() {
     if (star && y < HORIZON - 6) return [190, 195, 215]
     return banded([[0, '#05060e'], [0.7, '#0c1022'], [1, '#1a2038']], y / HORIZON, x, y)
   })
+}
+
+/** A fog bank, seen from outside: a low dark cloud on the water, its top rolling, hiding what's in it. */
+function drawBank(g, bank, k, sx, sy, vis, time, lanterns) {
+  const half = Math.max(3, bank.w * k)
+  const tall = Math.max(4, 2.2 * k)
+  const left = Math.round(sx - half)
+  const right = Math.round(sx + half)
+  const thick = fogThickness(lanterns)
+  for (let x = left; x <= right; x += 1) {
+    if (x < 0 || x >= W) continue
+    const edge = Math.min(x - left, right - x) / Math.max(1, half) // thinner at its ends
+    // billows, sized in the lake's own units so they grow as you come closer
+    const wx = bank.x + (x - sx) / k
+    const billow = Math.sqrt(Math.abs(Math.sin(wx * 0.9 + bank.seed + time * 0.15)))
+    const top = tall * (0.5 + 0.4 * billow + 0.1 * Math.sin(wx * 2.3 + bank.seed)) * Math.min(1, edge * 3 + 0.2)
+    const y0 = Math.round(sy - top)
+    const a = vis * thick * Math.min(1, edge * 4 + 0.3)
+    g.fillStyle = `rgba(${FOG_MURK.join(',')},${a.toFixed(2)})`
+    g.fillRect(x, y0, 1, Math.max(1, Math.round(sy + 2 - y0)))
+    g.fillStyle = `rgba(58,66,86,${(a * 0.8).toFixed(2)})` // its rounded top catching what light there is
+    g.fillRect(x, y0, 1, 1)
+  }
+}
+
+/** The empty boat, side on, at (x, y) (its waterline), facing the way you row. */
+function drawGhostBoat(g, x, y, side, stroke, alpha) {
+  g.globalAlpha = alpha
+  const hull = [
+    [-15, -4, 30], // the gunwale, bow and stern rising
+    [-14, -3, 28],
+    [-13, -2, 26],
+    [-11, -1, 22],
+    [-8, 0, 16],
+  ]
+  for (const [dx, dy, w] of hull) px(g, x + dx, y + dy, dy === -4 ? '#c0c8d6' : '#8c96aa', w, 1)
+  px(g, x - 16, y - 6, '#8c96aa', 2, 3) // the stem
+  px(g, x + 14, y - 5, '#8c96aa', 2, 2) // the stern
+  px(g, x - 2, y - 5, '#6c7488', 4, 1) // an empty seat
+  // its oar: from the rowlock, down into the water, swinging as yours does
+  const reach = 14
+  const sweep = -0.6 + stroke * 1.1
+  for (let i = 0; i <= reach; i += 1) {
+    const ox = x + Math.round(Math.sin(sweep) * i)
+    const oy = y - 4 + Math.round(Math.cos(sweep) * i * 0.7)
+    px(g, ox, oy, i > reach - 4 ? '#c0c8d6' : '#a8b0c0', i > reach - 4 ? 2 : 1, 1)
+  }
+  px(g, x - 18, y + 1, 'rgba(200,215,235,0.5)', 36, 1) // its waterline
+  g.globalAlpha = 1
 }
 
 export const NIGHT_ROWING = {
@@ -55,7 +116,7 @@ export const NIGHT_ROWING = {
         oar: { left: 0, right: 0 },
         things: [],
         nextAt: 0,
-        fog: 0,
+        fogIn: null, // the bank you're rowing through
         ghost: null,
         haunted: false,
         hurt: 0,
@@ -72,13 +133,24 @@ export const NIGHT_ROWING = {
 
     const rough = () => Math.min(1, s.z / 220)
 
+    /** A fog bank across the water, with lanterns gathered in it (and perhaps a rock). */
+    function fogBank(ahead) {
+      const bank = { kind: 'fog', x: s.x + (rng() - 0.5) * 16, z: ahead, depth: 8 + rng() * 8, w: 4 + rng() * 5, seed: rng() * 100 }
+      s.things.push(bank)
+      const inside = () => ({ x: bank.x + (rng() - 0.5) * bank.w * 1.5, z: bank.z + 1 + rng() * (bank.depth - 2) })
+      for (let i = 0, n = 2 + (rng() < 0.5 ? 1 : 0); i < n; i += 1) s.things.push({ kind: 'lantern', ...inside(), r: 0.6, phase: rng() * 6 })
+      if (rng() < 0.6) s.things.push({ kind: 'rock', ...inside(), r: 0.7 + rng() * 0.6 })
+    }
+
     function spawn(ahead = s.z + VIEW) {
       const r = rng()
       const x = s.x + (rng() - 0.5) * 26
-      if (r < 0.32) s.things.push({ kind: 'rock', x, z: ahead, r: 0.7 + rng() * 0.8 })
-      else if (r < 0.5) s.things.push({ kind: 'log', x, z: ahead, r: 1.6 + rng() * 1.2, drift: (rng() - 0.5) * 0.8 })
-      else if (r < 0.62) s.things.push({ kind: 'fog', x: s.x + (rng() - 0.5) * 10, z: ahead, depth: 6 + rng() * 6 })
-      else if (r < 0.88) s.things.push({ kind: 'lantern', x, z: ahead, r: 0.6, phase: rng() * 6 })
+      // (never inside a fog bank: those bring their own)
+      if (s.things.some((t) => t.kind === 'fog' && ahead > t.z - 2 && ahead < t.z + t.depth + 2 && Math.abs(x - t.x) < t.w + 2)) return
+      if (r < 0.3) s.things.push({ kind: 'rock', x, z: ahead, r: 0.7 + rng() * 0.8 })
+      else if (r < 0.47) s.things.push({ kind: 'log', x, z: ahead, r: 1.6 + rng() * 1.2, drift: (rng() - 0.5) * 0.8 })
+      else if (r < 0.58 && !s.things.some((t) => t.kind === 'fog' && t.z + t.depth > ahead - 10)) fogBank(ahead)
+      else if (r < 0.8) s.things.push({ kind: 'lantern', x, z: ahead, r: 0.6, phase: rng() * 6 })
     }
 
     function stroke(side) {
@@ -114,7 +186,7 @@ export const NIGHT_ROWING = {
     return {
       update(dt, input) {
         if (s.over) return
-        const tap = input.pressed && input.pointer
+        const tap = input.pressed && input.pointer && !input.taps.has('button') // (Space turns back; it isn't a tap)
         let side = input.taps.has('left') ? 'left' : input.taps.has('right') ? 'right' : null
         let turnBack = input.taps.has('button') || input.taps.has('down')
         if (tap) {
@@ -141,14 +213,13 @@ export const NIGHT_ROWING = {
           s.nextAt += Math.max(1.6, 3.6 - s.z * 0.008)
           spawn()
         }
-        s.fog = 0
+        s.fogIn = inFog(s.things, s.x, s.z)
         for (let i = s.things.length - 1; i >= 0; i -= 1) {
           const t = s.things[i]
           if (t.drift) t.x += t.drift * dt
           const dz = t.z - s.z
           const dx = t.x - s.x
-          if (t.kind === 'fog' && dz < 0 && dz > -t.depth) s.fog = 1
-          if (dz < 0.6 && dz > -0.6 && !t.done) {
+          if (t.kind !== 'fog' && dz < 0.6 && dz > -0.6 && !t.done) {
             const reach = t.kind === 'log' ? t.r : t.r + 0.6
             if (Math.abs(dx) < reach) {
               if (t.kind === 'lantern') {
@@ -169,12 +240,16 @@ export const NIGHT_ROWING = {
           }
           if (dz < -(t.depth || 2)) s.things.splice(i, 1)
         }
-        // the haunting: once, deep in the fog, an empty boat keeps pace with you
-        if (s.fog && !s.haunted && s.z > 50 && rng() < dt * 0.6) {
+        // the haunting: once, deep in the fog, an empty boat keeps pace with you, and is gone when the fog clears
+        if (s.fogIn && !s.haunted && s.z > 50 && s.z - s.fogIn.z > 2 && rng() < dt * 0.6) {
           s.haunted = true
-          s.ghost = { side: rng() < 0.5 ? -1 : 1, t: 0 }
+          s.ghost = { side: rng() < 0.5 ? -1 : 1, t: 0, leaving: 0 }
         }
-        if (s.ghost && (s.ghost.t += dt) > 5) s.ghost = null
+        if (s.ghost) {
+          s.ghost.t += dt
+          if (!s.fogIn || s.ghost.t > 8) s.ghost.leaving += dt
+          if (s.ghost.leaving > 1.2) s.ghost = null
+        }
         if (s.oil <= 0) end(false)
       },
 
@@ -200,9 +275,10 @@ export const NIGHT_ROWING = {
             }
           }
         }
-        // things on the water, far to near
-        const seen = VIEW * (0.45 + 0.55 * light) * (s.fog ? 0.5 : 1)
-        const sorted = s.things.filter((t) => t.z - s.z > 0.3 && t.z - s.z < VIEW).sort((a, b) => b.z - a.z)
+        // things on the water, far to near (a fog bank by its near edge, so it hides what's in it)
+        const open = VIEW * (0.45 + 0.55 * light)
+        const seen = s.fogIn ? Math.min(open, fogSight(s.lanterns)) : open
+        const sorted = s.things.filter((t) => t !== s.fogIn && t.z - s.z > 0.3 && t.z - s.z < VIEW).sort((a, b) => b.z - a.z)
         for (const t of sorted) {
           const dz = t.z - s.z
           const k = F / dz
@@ -224,26 +300,25 @@ export const NIGHT_ROWING = {
             glow(g, sx, sy - k * 0.3 + bob, Math.max(3, k * 0.6), [255, 200, 110], 0.8)
             px(g, sx - Math.max(1, k * 0.08), sy - k * 0.35 + bob, '#ffe3a0', Math.max(1, k * 0.16), Math.max(1, k * 0.2))
           } else if (t.kind === 'fog') {
-            g.globalAlpha = vis * 0.35
-            for (let i = 0; i < 40; i += 1) px(g, ((i * 23 + Math.floor(time * 6)) % W), sy - (i % 7) * 2, 'rgba(180,190,210,0.5)', 8, 1)
+            drawBank(g, t, k, sx, sy, vis, time, s.lanterns)
           }
           g.globalAlpha = 1
         }
-        if (s.fog) {
-          g.fillStyle = 'rgba(150,160,180,0.18)'
+        if (s.fogIn) {
+          // inside: a dim murk all round, thinner the more lanterns you've gathered, drifting past
+          const thick = fogThickness(s.lanterns)
+          g.fillStyle = `rgba(${FOG_MURK.join(',')},${(0.25 + 0.45 * thick).toFixed(2)})`
           g.fillRect(0, 0, W, H)
+          for (let i = 0; i < 26; i += 1) {
+            const y = hy - 6 + ((i * 37) % 60)
+            const x = (((i * 53 + time * (8 + (i % 5) * 3)) % (W + 40)) + W + 40) % (W + 40) - 20
+            px(g, x, y, `rgba(44,52,70,${(0.35 * thick).toFixed(2)})`, 14 + (i % 4) * 4, 2)
+          }
         }
         if (s.ghost) {
-          // an empty boat, keeping pace, its oars moving
-          const gx = 80 + s.ghost.side * 46
-          const fade = Math.min(1, s.ghost.t, 5 - s.ghost.t) * 0.55
-          g.globalAlpha = fade
-          px(g, gx - 14, 84, '#8a90a0', 28, 3)
-          px(g, gx - 10, 87, '#6a7080', 20, 2)
-          const swing = Math.sin(time * 4) * 5
-          for (let i = 0; i < 10; i += 1) px(g, gx - 14 - i, 84 + i * 0.4 + swing * (i / 10), '#a8b0c0')
-          for (let i = 0; i < 10; i += 1) px(g, gx + 14 + i, 84 + i * 0.4 + swing * (i / 10), '#a8b0c0')
-          g.globalAlpha = 1
+          // an empty rowing boat, side on, keeping pace with you; its oar dips when yours do
+          const fade = Math.min(1, s.ghost.t / 1.5) * (1 - Math.min(1, s.ghost.leaving / 1.2)) * 0.6
+          drawGhostBoat(g, 80 + s.ghost.side * 50, hy + 30 + Math.round(Math.sin(time * 0.9) * 1), s.ghost.side, Math.max(s.oar.left, s.oar.right), fade)
         }
         // your boat: the bow, the oars and the lantern
         glow(g, 80, 100, 18 * light + 4, [255, 190, 100], 0.4 + 0.5 * light)
@@ -275,7 +350,11 @@ export const NIGHT_ROWING = {
       status: () => ({
         score: Math.floor(s.z) + s.lanterns * 25,
         over: s.over,
-        message: s.over ? s.message : !s.started ? 'Pull an oar (← or →) to push off.' : `${Math.floor(s.z)} lengths out · ${s.lanterns} lantern${s.lanterns === 1 ? '' : 's'}`,
+        message: s.over
+          ? s.message
+          : !s.started
+            ? 'Pull an oar (← or →) to push off.'
+            : `${Math.floor(s.z)} lengths out · ${s.lanterns} lantern${s.lanterns === 1 ? '' : 's'}${s.fogIn ? ' · in the fog' : ''}`,
       }),
       restart: start,
       get debug() {

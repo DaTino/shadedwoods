@@ -167,7 +167,7 @@ export const HOLD_BACK_THE_DARK = {
     return {
       update(dt, input) {
         if (s.over) return
-        const tap = input.pressed && input.pointer ? input.pointer : null
+        const tap = input.pressed && input.pointer && !input.taps.has('button') ? input.pointer : null // (Space flares where you've aimed)
         if (!s.started) {
           waves.poll()
           if (tap || input.pressed || input.left || input.right) s.started = true

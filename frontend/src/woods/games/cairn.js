@@ -1,11 +1,14 @@
 /**
  * Cairn (the boulder shores, and the top of Moonrise Knoll). A stone swings on a cord. Tap to drop
- * it. It lands, wobbles and settles, or brings the stack down. Every stone is a different shape
- * (today's stones are the same for everyone), and the wind gets up the higher you go. A stone
- * that misses the stack rolls away: three of those and you're done.
+ * it. Every stone is a different shape (today's stones are the same for everyone), and the wind gets
+ * up the higher you go.
  *
  * Balance: each stone rests on the one below across the span where their flat faces meet. If the
- * weight of everything above a stone sits beyond that span, the stack goes over from there.
+ * weight of everything above a stone sits beyond that span, it goes over from there: the stones
+ * tip about that edge together, come apart, and tumble down to the shore, and the round is over.
+ * A stack that stands but has its weight near an edge rocks toward that edge before it settles, more
+ * the nearer it is. A stone that misses the stack, or tips off the top on its own, rolls away: three
+ * of those and you're done.
  *
  * Together: your tallest cairn of the day is left standing where you built it, for anyone walking
  * by. (The haunting, glimpsed when you pass it later, is in the woods.)
@@ -17,6 +20,7 @@ const H = 160
 const BASE = { x: 60, w: 44, h: 12 }
 const CORD = 26
 const SLIPS = 3
+const G = 220 // gravity, for tumbling stones (pixels/s²)
 
 /** Today's stones: width, height and a seed for each one's shape. */
 export function stoneFor(day, i) {
@@ -73,6 +77,31 @@ export function topples(stack) {
   return null
 }
 
+/**
+ * Where a standing stack is nearest to going over: the joint (stack index `from`) whose weight
+ * above sits closest to the edge of what holds it up. ratio: how far in from that edge, as a share
+ * of half the span (1 dead centre, 0 on the edge); side: which edge; px, py: that edge (world).
+ */
+export function precarious(stack) {
+  let best = null
+  for (let k = 1; k < stack.length; k += 1) {
+    let mass = 0
+    let moment = 0
+    for (let j = k; j < stack.length; j += 1) {
+      const m = stack[j].w * stack[j].h
+      mass += m
+      moment += m * stack[j].x
+    }
+    const com = moment / mass
+    const lo = Math.max(stack[k].x - supportOf(stack[k]), stack[k - 1].x - supportOf(stack[k - 1]))
+    const hi = Math.min(stack[k].x + supportOf(stack[k]), stack[k - 1].x + supportOf(stack[k - 1]))
+    const side = hi - com < com - lo ? 1 : -1
+    const ratio = clamp(Math.min(hi - com, com - lo) / Math.max(0.5, (hi - lo) / 2), 0, 1)
+    if (!best || ratio < best.ratio) best = { from: k, side, ratio, px: side > 0 ? hi : lo, py: stack[k].y }
+  }
+  return best
+}
+
 export const CAIRN = {
   id: 'cairn',
   title: 'Cairn',
@@ -84,7 +113,7 @@ export const CAIRN = {
   create({ sound, finish, day = 'today', place = 'cairn', traces = null }) {
     const sprites = new Map()
     const sprite = (stone) => {
-      if (!sprites.has(stone.seed)) sprites.set(stone.seed, stoneSprite(stone))
+      if (!sprites.has(stone.seed)) sprites.set(stone.seed, stone.seed === 7 ? baseSprite : stoneSprite(stone))
       return sprites.get(stone.seed)
     }
     const baseSprite = stoneSprite({ w: BASE.w, h: BASE.h, seed: 7 })
@@ -98,9 +127,11 @@ export const CAIRN = {
         next: 0,
         hanging: null,
         falling: null,
-        tumbling: [],
-        rolling: [],
-        wobble: 0,
+        tip: null, // stones going over an edge together: {stones, side, px, py, a, w, r, phi0, slip, message}
+        rock: null, // stones rocking on an edge, then settling: {from, side, px, py, amp, t}
+        loose: [], // stones tumbling free, or lying where they came to rest
+        dust: [],
+        ending: null, // {message, t}: the fall plays out, then the round ends
         slips: SLIPS,
         perfect: 0,
         score: 0,
@@ -118,6 +149,7 @@ export const CAIRN = {
     }
     const height = () => s.stack.length - 1
     const wind = () => Math.sin(s.t * 0.35) * Math.min(10, height() * 0.5)
+    const scoreNow = () => height() * 10 + s.perfect * 5
 
     function hang() {
       const stone = stoneFor(day, s.next)
@@ -138,34 +170,99 @@ export const CAIRN = {
       s.hanging = null
     }
 
+    function puff(x, y, n = 4, spread = 1) {
+      for (let i = 0; i < n; i += 1) s.dust.push({ x, y, vx: (i - (n - 1) / 2) * 9 * spread, vy: 6 + i * 2, t: 0 })
+    }
+
+    /** Let a stone go: it falls, spins, bounces and comes to rest on the shore. */
+    function loosen(st, cx, cy, vx, vy, a = 0, spin = 0) {
+      s.loose.push({ seed: st.seed, w: st.w, h: st.h, x: cx, cy, vx, vy, a, spin })
+    }
+
+    /** Some stones go over the edge they're resting on: from stack index `from` up, toward `side`. */
+    function tipOver(from, side, slip, message = '') {
+      const below = s.stack[from - 1]
+      const stones = s.stack.splice(from)
+      const first = stones[0]
+      const px = side > 0 ? Math.min(first.x + supportOf(first), below.x + supportOf(below)) : Math.max(first.x - supportOf(first), below.x - supportOf(below))
+      const py = first.y
+      let mass = 0
+      let mx = 0
+      let my = 0
+      for (const st of stones) {
+        const m = st.w * st.h
+        mass += m
+        mx += m * st.x
+        my += m * (st.y + st.h / 2)
+      }
+      const dx = Math.max(0.3, (mx / mass - px) * side) // how far its weight is past the edge
+      const dy = my / mass - py
+      s.tip = { stones, side, px, py, a: 0, w: slip ? 0.8 : 0.35, r: Math.hypot(dx, dy), phi0: Math.atan2(dx, dy), slip, message }
+      s.rock = null
+    }
+
+    /** The tipping stones, wherever they've got to: [{st, cx, cy, a}] (a: clockwise, as drawn). */
+    function tipped() {
+      const { stones, side, px, py, a } = s.tip
+      const t = side * a
+      const cos = Math.cos(t)
+      const sin = Math.sin(t)
+      return stones.map((st) => {
+        const ox = st.x - px
+        const oy = st.y + st.h / 2 - py
+        return { st, ox: ox * cos + oy * sin, oy: -ox * sin + oy * cos, a: t }
+      })
+    }
+
+    /** Over the point of no return: the stones come apart and fall on their own. */
+    function release() {
+      const { side, px, py, w, slip, message } = s.tip
+      const spin = side * w
+      for (const { st, ox, oy, a } of tipped()) loosen(st, px + ox, py + oy, spin * oy + side * 4, -spin * ox, a, spin * 0.8)
+      s.tip = null
+      sound.play('strike', { volume: 0.35, rate: 0.55 })
+      if (!slip) return windDown(message)
+      s.score = scoreNow()
+      if (s.slips <= 0) return windDown('Three stones rolled away.')
+      hang()
+    }
+
+    function windDown(message) {
+      s.ending = { message, t: 2.2 }
+    }
+
     function land() {
       const f = s.falling
       s.falling = null
       const top = s.stack[s.stack.length - 1]
       const overlap = Math.min(f.x + f.w * 0.4, top.x + top.w * 0.4) - Math.max(f.x - f.w * 0.4, top.x - top.w * 0.4)
       if (overlap <= 0) {
-        // it rolls off the stack and away
+        // it misses the stack and goes on down past it
         s.slips -= 1
-        s.rolling.push({ ...f, y: topY(), vx: f.x < top.x ? -30 : 30, vy: 10, a: 0 })
+        loosen(f, f.x, topY() + f.h / 2, f.x < top.x ? -14 : 14, f.vy * 0.6, 0, f.x < top.x ? -2 : 2)
         sound.play('strike', { volume: 0.3, rate: 0.6 })
-        if (s.slips <= 0) return end('Three stones rolled away.')
+        if (s.slips <= 0) return windDown('Three stones rolled away.')
         return hang()
       }
       const stone = { x: f.x, w: f.w, h: f.h, y: topY(), seed: f.seed }
       s.stack.push(stone)
-      const off = Math.abs(stone.x - top.x)
-      if (off < 1.5) s.perfect += 1
-      s.score = height() * 10 + s.perfect * 5
-      s.wobble = clamp(off / supportOf(top), 0, 1.5)
       sound.play('strike', { volume: 0.45, rate: 0.7 + Math.random() * 0.4 })
+      puff(stone.x, stone.y, 3, 0.6)
       const fall = topples(s.stack)
       if (fall) {
-        const going = s.stack.splice(fall.from)
-        s.score = height() * 10 + s.perfect * 5
-        going.forEach((g, i) => s.tumbling.push({ ...g, vx: fall.side * (14 + i * 6), vy: 6, a: 0, spin: fall.side * (1.5 + i * 0.4) }))
-        sound.play('strike', { volume: 0.5, rate: 0.5 })
-        return end(`It went over at ${height() + going.length}.`)
+        if (fall.from === s.stack.length - 1) {
+          // only the new stone: it tips off the edge and away, like a stone that missed
+          s.slips -= 1
+          return tipOver(fall.from, fall.side, true)
+        }
+        const went = height()
+        return tipOver(fall.from, fall.side, false, `It went over at ${went}.`)
       }
+      if (Math.abs(stone.x - top.x) < 1.5) s.perfect += 1
+      s.score = scoreNow()
+      // stood, but if the weight sits near an edge, it rocks toward it before it settles
+      const edge = precarious(s.stack)
+      if (edge && edge.ratio < 0.45) s.rock = { ...edge, amp: 0.04 + 0.22 * (1 - edge.ratio / 0.45), t: 0 }
       hang()
     }
 
@@ -179,6 +276,44 @@ export const CAIRN = {
       finish({ score: s.score, keepsake: { stones }, message: s.message })
     }
 
+    function moveLoose(dt) {
+      for (let i = s.loose.length - 1; i >= 0; i -= 1) {
+        const b = s.loose[i]
+        b.vy -= G * dt
+        b.x += b.vx * dt
+        b.cy += b.vy * dt
+        b.a += b.spin * dt
+        // what it lands on: the base's top, or the shore
+        const onBase = Math.abs(b.x - BASE.x) < BASE.w / 2 - 2
+        const floor = onBase ? BASE.h : 0
+        const half = Math.abs(Math.cos(b.a)) * (b.h / 2) + Math.abs(Math.sin(b.a)) * (b.w / 2)
+        if (b.cy - half < floor) {
+          b.cy = floor + half
+          if (b.vy < -30) {
+            puff(b.x, floor, 3, 0.8)
+            sound.play('strike', { volume: Math.min(0.4, -b.vy / 300), rate: 0.8 + Math.random() * 0.4 })
+            b.vy = -b.vy * 0.28
+            b.vx *= 0.6
+            b.spin *= 0.45
+          } else {
+            b.vy = 0
+            b.vx *= Math.max(0, 1 - dt * 5) // it scrapes to a stop
+            b.spin *= Math.max(0, 1 - dt * 8)
+            b.a += (Math.round(b.a / Math.PI) * Math.PI - b.a) * Math.min(1, dt * 5) // and lies flat
+            if (onBase) b.vx += Math.sign(b.x - BASE.x || 1) * 60 * dt // off the base's edge
+          }
+        }
+        if (b.x < -30 || b.x > W + 30) s.loose.splice(i, 1)
+      }
+      if (s.loose.length > 24) s.loose.splice(0, s.loose.length - 24)
+      s.dust = s.dust.filter((d) => {
+        d.t += dt
+        d.x += d.vx * dt
+        d.y += d.vy * dt
+        return d.t < 0.5
+      })
+    }
+
     return {
       update(dt, input) {
         if (!s.started) {
@@ -187,21 +322,28 @@ export const CAIRN = {
           return
         }
         s.t += dt
-        s.wobble = Math.max(0, s.wobble - dt * 1.2)
-        // the view rises with the cairn
+        // the view rises with the cairn (and comes down to see it fall)
         const want = Math.max(0, topY() - 70)
         s.cam += (want - s.cam) * Math.min(1, dt * 3)
-        for (const list of [s.tumbling, s.rolling]) {
-          for (let i = list.length - 1; i >= 0; i -= 1) {
-            const t = list[i]
-            t.x += t.vx * dt
-            t.y += t.vy * dt
-            t.vy -= 120 * dt
-            t.a += (t.spin || t.vx / 8) * dt
-            if (t.y < s.cam - 40) list.splice(i, 1)
-          }
-        }
+        moveLoose(dt)
         if (s.over) return
+        if (s.rock) {
+          s.rock.t += dt
+          if (s.rock.t > 1.8) s.rock = null
+        }
+        if (s.tip) {
+          // tipping over the edge: the further its weight has swung past, the faster it goes
+          const tip = s.tip
+          tip.w += (G / Math.max(6, tip.r)) * Math.sin(tip.phi0 + tip.a) * 0.8 * dt
+          tip.a += tip.w * dt
+          if (tip.a > 0.55) release()
+          return
+        }
+        if (s.ending) {
+          s.ending.t -= dt
+          if (s.ending.t <= 0) end(s.ending.message)
+          return
+        }
         if (s.hanging) {
           s.hanging.phase += dt
           if (input.pressed) drop()
@@ -232,21 +374,29 @@ export const CAIRN = {
           for (let x = 0; x < W; x += 3) px(g, x, ground + 2 + ((x * 7 + Math.floor(time * 3)) % 4), 'rgba(140,170,210,0.25)', 2, 1)
           px(g, 0, ground, '#5a5048', W, 2)
         }
-        const drawStone = (st, img, a = 0, wob = 0) => {
-          const x = Math.round(st.x - st.w / 2)
-          const y = Math.round(screenY(st.y) - st.h)
-          if (!a && !wob) return g.drawImage(img, x, y)
+        /** A stone by its centre (world), turned clockwise by a. */
+        const drawAt = (st, cx, cy, a = 0) => {
+          const img = sprite(st)
+          if (!a) return g.drawImage(img, Math.round(cx - st.w / 2), Math.round(screenY(cy) - st.h / 2))
           g.save()
-          g.translate(st.x, screenY(st.y) - st.h / 2)
-          g.rotate(a + wob)
+          g.translate(cx, screenY(cy))
+          g.rotate(a)
           g.drawImage(img, -st.w / 2, -st.h / 2)
           g.restore()
         }
-        drawStone(s.stack[0], baseSprite)
-        const wob = Math.sin(time * 18) * s.wobble * 0.05
-        s.stack.slice(1).forEach((st, i) => drawStone(st, sprite(st), 0, wob * ((i + 1) / s.stack.length)))
-        for (const t of [...s.tumbling, ...s.rolling]) drawStone(t, t.seed === 7 ? baseSprite : sprite(t), t.a)
-        if (s.falling) drawStone(s.falling, sprite(s.falling))
+        // the cairn: rocking on an edge, if it's settling
+        const r = s.rock
+        const rocked = r ? r.side * r.amp * Math.exp(-2.4 * r.t) * Math.abs(Math.sin(8 * r.t)) : 0
+        s.stack.forEach((st, i) => {
+          if (!r || i < r.from || !rocked) return drawAt(st, st.x, st.y + st.h / 2)
+          const ox = st.x - r.px
+          const oy = st.y + st.h / 2 - r.py
+          drawAt(st, r.px + ox * Math.cos(rocked) + oy * Math.sin(rocked), r.py - ox * Math.sin(rocked) + oy * Math.cos(rocked), rocked)
+        })
+        if (s.tip) for (const { st, ox, oy, a } of tipped()) drawAt(st, s.tip.px + ox, s.tip.py + oy, a)
+        for (const b of s.loose) drawAt(b, b.x, b.cy, b.a)
+        for (const d of s.dust) px(g, d.x, screenY(d.y), `rgba(190,175,150,${(0.7 * (1 - d.t / 0.5)).toFixed(2)})`)
+        if (s.falling) drawAt(s.falling, s.falling.x, s.falling.y + s.falling.h / 2)
         if (s.hanging) {
           const x = hangingX()
           const y = topY() + 44
@@ -254,7 +404,7 @@ export const CAIRN = {
           // the cord
           const steps = 16
           for (let i = 0; i <= steps; i += 1) px(g, pivot.x + ((x - pivot.x) * i) / steps, pivot.y + ((screenY(y) - s.hanging.h - pivot.y) * i) / steps, '#8a7a5a')
-          drawStone({ ...s.hanging, x, y }, sprite(s.hanging))
+          drawAt(s.hanging, x, y + s.hanging.h / 2)
         }
         // the wind, once it's up
         if (Math.abs(wind()) > 2) {
@@ -270,7 +420,19 @@ export const CAIRN = {
       status: () => ({
         score: s.score,
         over: s.over,
-        message: s.over ? s.message : !s.started ? 'Space or tap to drop the stone.' : `${height()} stones${Math.abs(wind()) > 2 ? ' · the wind is up' : ''}`,
+        message: s.over
+          ? s.message
+          : !s.started
+            ? 'Space or tap to drop the stone.'
+            : s.tip
+              ? s.tip.slip
+                ? 'Too far over the edge: it tips off.'
+                : 'Too much weight past the edge: it’s going over…'
+              : s.ending
+                ? s.ending.message
+                : s.rock && s.rock.amp > 0.09 && s.rock.t < 1.2
+                  ? 'It rocks on the edge… and settles.'
+                  : `${height()} stones${Math.abs(wind()) > 2 ? ' · the wind is up' : ''}`,
       }),
       restart: reset,
       get debug() {
