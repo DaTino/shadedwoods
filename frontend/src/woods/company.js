@@ -28,6 +28,8 @@
  *   boats()                 boats on the shore: [{id, bearing, mine}] (yours, and other visitors')
  *   live                    true when the company is real (scores go to tonight's best for everyone)
  *   runebreakNet()          the Stone Circle's game: {open, close, paddle(angle), onState(fn), tick?}
+ *   toadstoolNet()          the Mushroom Ring's game: {open, close, hop(dir), onState(fn), tick?}
+ *   foxfireNet()            Foxfire Clearing's game: {open, close, turn(dir), onState(fn), tick?}
  *   bounced                 ref: {id, text} when the server refused something you said
  */
 import { ref } from 'vue'
@@ -35,6 +37,8 @@ import { shadeColor } from '../utils/colors.js'
 import { makeRng } from './map/rng.js'
 import { createSpirits } from './spirits.js'
 import { createLocalTable } from './games/runebreak-sim.js'
+import { createLocalPond } from './games/toadstool-sim.js'
+import { createLocalLog } from './games/threads-sim.js'
 import { createTravelSync } from './travel.js'
 import { byAGlade, createFarLights, GREET_GAP_SECONDS, GREET_RANGE, RELIGHT_SECONDS, WHERE_EVERY_MS } from './road.js'
 
@@ -200,6 +204,36 @@ export function createLiveCompany(world, rt) {
     people(hereId) {
       if (!hereId || serverRoom() !== hereId) return []
       return rt.presence.value.filter((p) => p.shade_id !== myId()).map((p) => ({ key: p.shade_id, shadeId: p.shade_id, name: p.name, color: shadeColor(p.shade_id) }))
+    },
+
+    toadstoolNet() {
+      let stop = null
+      return {
+        open: () => rt.sendGame('toadstool', 'open'),
+        close() {
+          rt.sendGame('toadstool', 'close')
+          stop?.()
+        },
+        hop: (dir) => rt.sendGame('toadstool', 'hop', dir),
+        onState(fn) {
+          stop = rt.onGameState((s) => s.game === 'toadstool' && fn(s))
+        },
+      }
+    },
+
+    foxfireNet() {
+      let stop = null
+      return {
+        open: () => rt.sendGame('foxfire', 'open'),
+        close() {
+          rt.sendGame('foxfire', 'close')
+          stop?.()
+        },
+        turn: (dir) => rt.sendGame('foxfire', 'turn', dir),
+        onState(fn) {
+          stop = rt.onGameState((s) => s.game === 'foxfire' && fn(s))
+        },
+      }
     },
 
     runebreakNet() {
@@ -466,5 +500,7 @@ export function createDemoCompany(world, seed) {
     boats: () => boats,
     live: false,
     runebreakNet: () => createLocalTable('me'),
+    toadstoolNet: () => createLocalPond('me', { day: seed.slice(0, 10) }),
+    foxfireNet: () => createLocalLog('me', { day: seed.slice(0, 10) }),
   }
 }

@@ -10,7 +10,7 @@ import { PALETTE as P, rgb } from './palette.js'
 
 export const GLOW_ALPHA = 190
 
-function makeSprite(w, h, draw) {
+export function makeSprite(w, h, draw) {
   const data = new Uint8ClampedArray(w * h * 4)
   const set = (x, y, color, glow = false) => {
     x = Math.round(x)
@@ -32,13 +32,13 @@ function makeSprite(w, h, draw) {
   return { w, h, data }
 }
 
-const pick = (pal, t) => pal[Math.max(0, Math.min(pal.length - 1, Math.floor(t * pal.length)))]
+export const pick = (pal, t) => pal[Math.max(0, Math.min(pal.length - 1, Math.floor(t * pal.length)))]
 
 /**
  * Fill a shape given by inside(x, y), shaded by a light from the upper right, with dithered
  * noise and a moonlit rim on its lit edge.
  */
-function shadeShape(s, rng, pal, inside, { cx, cy, rx, ry, rim = P.rim, rimChance = 0.55, noise = 0.28 }) {
+export function shadeShape(s, rng, pal, inside, { cx, cy, rx, ry, rim = P.rim, rimChance = 0.55, noise = 0.28 }) {
   for (let y = 0; y < s.h; y += 1) {
     for (let x = 0; x < s.w; x += 1) {
       if (!inside(x, y)) continue
@@ -56,7 +56,7 @@ function shadeShape(s, rng, pal, inside, { cx, cy, rx, ry, rim = P.rim, rimChanc
   }
 }
 
-const blobs = (list) => (x, y) => list.some(([bx, by, r]) => (x - bx) ** 2 + (y - by) ** 2 <= r * r)
+export const blobs = (list) => (x, y) => list.some(([bx, by, r]) => (x - bx) ** 2 + (y - by) ** 2 <= r * r)
 
 // ---------------------------------------------------------------- trees
 
@@ -507,7 +507,7 @@ function log(rng) {
 // ---------------------------------------------------------------- minor places (sites.js)
 
 /** Dressed stone: blocks with dark mortar, shaded, a little moss low down. */
-function stonework(s, rng, inside, { cx, cy, rx, ry }) {
+export function stonework(s, rng, inside, { cx, cy, rx, ry }) {
   shadeShape(s, rng, P.stone, inside, { cx, cy, rx, ry, rimChance: 0.4, noise: 0.2 })
   for (let y = 0; y < s.h; y += 1) {
     for (let x = 0; x < s.w; x += 1) {
@@ -520,7 +520,7 @@ function stonework(s, rng, inside, { cx, cy, rx, ry }) {
 }
 
 /** A stone arch standing alone in the woods: a gate to nowhere. */
-function arch(rng) {
+export function arch(rng) {
   return makeSprite(24, 26, (s) => {
     const outer = (x, y) => ((x - 11.5) / 11) ** 2 + ((y - 11) / 10.5) ** 2 <= 1
     const opening = (x, y) => ((x - 11.5) / 6.4) ** 2 + ((y - 12) / 7.5) ** 2 < 1
@@ -1015,6 +1015,61 @@ function crow(frame) {
     s.line(10, up ? 0 : 4, 6, 2, '#18181e')
   })
 }
+/**
+ * A pale thing from the woods: tall, thin, no face, its arms too long. Self-lit, faintly, so it shows
+ * in the dusk. frame: its stride. h, reach: how tall it is, and how far down its hands hang.
+ */
+function paleThing(frame, { h = 34, reach = 21 } = {}) {
+  return makeSprite(11, h, (s) => {
+    const core = '#eef1f6'
+    const mid = '#c9d0dc'
+    const edge = '#8f99ad'
+    const hip = Math.round(h * 0.52)
+    // the head: small and smooth, with nothing on it
+    for (let y = 1; y <= 4; y += 1) for (let x = 4; x <= 6; x += 1) s.set(x, y, y === 1 || x !== 5 ? mid : core, true)
+    s.set(5, 0, edge)
+    s.set(5, 5, mid, true)
+    // the body: narrow, a little wider at the shoulders
+    for (let y = 6; y <= hip; y += 1) {
+      const half = y < 9 ? 2 : 1
+      for (let x = 5 - half; x <= 5 + half; x += 1) s.set(x, y, x === 5 ? core : mid, true)
+    }
+    // the arms, hanging too far
+    const swing = frame ? 1 : 0
+    s.line(3, 7, 1 + swing, reach, edge)
+    s.line(7, 7, 9 - swing, reach, edge)
+    s.set(1 + swing, reach + 1, edge)
+    s.set(9 - swing, reach + 1, edge)
+    // the legs, in stride
+    s.line(4, hip, 4 - (frame ? 1 : 0), h - 1, mid, true)
+    s.line(6, hip, 6 + (frame ? 0 : 1), h - 1, mid, true)
+    // a faint haze about it
+    for (let y = 3; y < h - 3; y += 3) {
+      const side = (y + frame) % 2 ? 0 : 10
+      if (!s.has(side, y)) s.set(side, y, edge)
+    }
+  })
+}
+
+/** One of the low, quick ones: on all fours, its back long, its head low and forward. */
+function paleLow(frame) {
+  return makeSprite(18, 8, (s) => {
+    const core = '#eef1f6'
+    const mid = '#c9d0dc'
+    const edge = '#8f99ad'
+    for (let y = 2; y <= 4; y += 1) for (let x = 14; x <= 16; x += 1) s.set(x, y, x === 15 && y === 3 ? core : mid, true)
+    for (let x = 3; x <= 13; x += 1) {
+      s.set(x, x < 6 ? 4 : 3, core, true)
+      s.set(x, 4, mid, true)
+    }
+    const st = frame ? 1 : 0
+    s.line(12, 4, 14 + st, 7, edge)
+    s.line(11, 4, 10 - st, 7, edge)
+    s.line(5, 4, 6 + st, 7, edge)
+    s.line(4, 5, 2 - st, 7, edge)
+  })
+}
+
 function crowSitting() {
   return makeSprite(7, 6, (s) => {
     for (let y = 1; y <= 4; y += 1) for (let x = 1; x <= 4; x += 1) s.set(x, y, '#101014')
@@ -1285,6 +1340,12 @@ export function buildAtlas(seed = 'twilight') {
     crow_0: crow(0),
     crow_1: crow(1),
     crow_sit: crowSitting(),
+    pale_0: paleThing(0),
+    pale_1: paleThing(1),
+    pale_tall_0: paleThing(0, { h: 52, reach: 40 }),
+    pale_tall_1: paleThing(1, { h: 52, reach: 40 }),
+    pale_low_0: paleLow(0),
+    pale_low_1: paleLow(1),
     leaf_small: leafSprite(),
     stone_0: standingStone(r('s0')),
     stone_1: standingStone(r('s1')),
@@ -1367,7 +1428,11 @@ export function buildAtlas(seed = 'twilight') {
     hearthstone_1: hearthStone(r('hs1')),
   }
 
-  const W = 512
+  return packAtlas(sprites)
+}
+
+/** Pack sprites ({name: {w, h, data}}) into one canvas: {canvas, cells: {name: {u0, v0, u1, v1, w, h}}}. */
+export function packAtlas(sprites, W = 512) {
   const placed = {}
   let x = 1
   let y = 1

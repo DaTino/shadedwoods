@@ -85,6 +85,8 @@ for (const entry of GAMES.filter((e) => e.mode === 'cabinet' && e.game.id !== 'r
         // the bot: hold a direction or two, sometimes press, sometimes tap somewhere
         for (const d of dirs) input[d] = rand() < 0.3
         input.held = rand() < 0.5
+        input.space = input.held && rand() < 0.5
+        input.touching = input.held && !input.space
         input.pressed = rand() < 0.4
         if (input.pressed && rand() < 0.5) input.taps.add('button')
         if (rand() < 0.4) input.taps.add(dirs[Math.floor(rand() * 4)])
@@ -108,3 +110,16 @@ for (const entry of GAMES.filter((e) => e.mode === 'cabinet' && e.game.id !== 'r
     if (entry.finishes) assert.ok(results.length > 0, 'a round comes to an end')
   })
 }
+
+test('every score cap here matches the server’s (backend games_service.CLIENT_SCORED)', async () => {
+  const { readFileSync } = await import('node:fs')
+  const py = readFileSync(new URL('../../../../backend/app/services/games_service.py', import.meta.url), 'utf8')
+  const server = {}
+  for (const m of py.matchAll(/"([a-z]+)": ([\d_]+),/g)) server[m[1]] = Number(m[2].replace(/_/g, ''))
+  const serverScored = new Set([...py.matchAll(/SERVER_SCORED = \{([^}]*)\}/g)][0][1].match(/[a-z]+/g))
+  for (const entry of GAMES) {
+    const id = entry.game.id
+    if (entry.cap == null || serverScored.has(id)) continue
+    assert.equal(server[id], entry.cap, `${id}: the arcade believes up to ${entry.cap}, the server up to ${server[id]}`)
+  }
+})

@@ -83,8 +83,9 @@ const instance = shallowRef(null)
 const started = ref(false)
 
 const dirs = props.game.controls === 'dirs'
-// held/pressed: the button; left/right/up/down: held directions; taps: what was pressed this frame
-const input = { held: false, pressed: false, left: false, right: false, up: false, down: false, taps: new Set(), pointer: null }
+// held/pressed: the button; left/right/up/down: held directions; taps: what was pressed this frame;
+// space/touching: the Space key held, a finger (or mouse button) held, for games that tell them apart
+const input = { held: false, pressed: false, left: false, right: false, up: false, down: false, space: false, touching: false, taps: new Set(), keys: new Set(), pointer: null }
 const DIR_OF = { ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right' }
 const keys = new Set()
 let pointerDown = false
@@ -124,6 +125,7 @@ function begin() {
   started.value = true
   input.pressed = false
   input.taps.clear()
+  input.keys.clear()
   keys.clear()
   sound().wake()
   instance.value?.restart()
@@ -144,6 +146,8 @@ function frame(t) {
   input.right = keys.has('ArrowRight') || keys.has('KeyD')
   input.up = keys.has('ArrowUp') || keys.has('KeyW')
   input.down = keys.has('ArrowDown') || keys.has('KeyS')
+  input.space = keys.has('Space')
+  input.touching = pointerDown
   if (!started.value) {
     // the title screen: the game waits behind it
   } else if (ended.value && !props.game.continuous) {
@@ -153,6 +157,7 @@ function frame(t) {
   }
   input.pressed = false
   input.taps.clear()
+  input.keys.clear()
   const g = canvasEl.value?.getContext('2d')
   if (g) {
     g.imageSmoothingEnabled = false
@@ -199,6 +204,13 @@ function onKeyDown(e) {
     e.preventDefault()
     e.stopPropagation()
     if ((e.code === 'Space' || e.code === 'Enter') && !e.repeat) begin()
+    return
+  }
+  if (started.value && props.game.keys?.includes(e.code)) {
+    // keys a game asks for besides these (the carillon's: a row of keys, one to a bell)
+    e.preventDefault()
+    e.stopPropagation()
+    if (!e.repeat) input.keys.add(e.code)
     return
   }
   if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(e.code)) {

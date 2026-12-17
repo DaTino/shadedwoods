@@ -20,7 +20,7 @@ from app.services import woods_service
 from app.services.games_service import valid_place
 
 TTL_SECONDS = 36 * 3600
-TALLY_GAMES = {"goldenfall": 400, "fireflyjar": 200, "wishingwell": 10}  # game -> most one round can add
+TALLY_GAMES = {"goldenfall": 400, "fireflyjar": 200, "wishingwell": 400}  # game -> most one round can add
 TRACE_GAMES = {"stars", "leafboats", "cairn", "rowing", "milkweed", "cache", "ribbons"}
 GHOST_AGE_SECONDS = 3600
 MAX_TRACE_BYTES = 8_000
@@ -82,13 +82,21 @@ def _valid(game: str, data) -> bool:
         # where a seed came down: how far from the pod
         return set(data) == {"d"} and _int(data.get("d"), 0, 3000)
     if game == "cache":
-        # acorns forgotten in the ground round the hollow oak
+        # acorns dropped on the hollow oak's branches: where, and on which day's tree ([x, y, tree];
+        # older ones, forgotten in the ground round it, are just [x, y])
         spots = data.get("spots")
         return (
             set(data) == {"spots"}
             and isinstance(spots, list)
             and 1 <= len(spots) <= 8
-            and all(isinstance(p, list) and len(p) == 2 and _num(p[0], 0, 160) and _num(p[1], 0, 120) for p in spots)
+            and all(
+                isinstance(p, list)
+                and len(p) in (2, 3)
+                and _num(p[0], 0, 160)
+                and _num(p[1], 0, 120)
+                and (len(p) == 2 or _int(p[2], 1, 9999))
+                for p in spots
+            )
         )
     if game == "ribbons":
         # a ribbon tied on the wishing tree: which branch, how far along it, what colour

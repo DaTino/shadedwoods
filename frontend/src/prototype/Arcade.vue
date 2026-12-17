@@ -10,6 +10,8 @@ import { createBests } from '../woods/games/bests.js'
 import { journalFor, practiceStorage as practice } from '../woods/games/journal.js'
 import { GAMES } from '../woods/games/registry.js'
 import { createLocalTable } from '../woods/games/runebreak-sim.js'
+import { createLocalPond } from '../woods/games/toadstool-sim.js'
+import { createLocalLog } from '../woods/games/threads-sim.js'
 import { createTraces } from '../woods/games/traces.js'
 
 const PRACTICE = '.arcade'
@@ -44,6 +46,8 @@ function drawKeepsakes() {
 
 function extraFor(game) {
   if (game.id === 'runebreak') return { net: createLocalTable('me') }
+  if (game.id === 'toadstool') return { net: createLocalPond('me', { bots: shades.value - 1, day }) } // (the others: simple frogs, to try it with company)
+  if (game.id === 'foxfire') return { net: createLocalLog('me', { bots: shades.value - 1, day }) } // (the others grow as wisps do)
   return { shades: shades.value, arcade: true }
 }
 

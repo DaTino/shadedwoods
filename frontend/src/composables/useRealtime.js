@@ -378,9 +378,10 @@ function sendArrive(room_id) {
   return send({ type: 'arrive', room_id })
 }
 
-/** A game played together in the clearing: open it, close it, or move your lantern (angle). */
-function sendGame(game, action, angle) {
-  return send({ type: 'game', game, action, ...(angle != null ? { angle } : {}) })
+/** A game played together: open it, close it, or play: move your lantern (an angle) or hop (a direction). */
+function sendGame(game, action, value) {
+  const extra = typeof value === 'number' ? { angle: value } : typeof value === 'string' ? { dir: value } : {}
+  return send({ type: 'game', game, action, ...extra })
 }
 
 /** Listen for a game's state; returns a function that stops listening. */

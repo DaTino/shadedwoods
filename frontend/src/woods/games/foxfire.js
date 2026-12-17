@@ -1,212 +1,280 @@
 /**
- * Foxfire (Foxfire Clearing, at night). A puzzle, for a change: the logs lie crossed and touching,
- * some glowing, some dark. Touch a log and it flips, and so does every log touching it. Light them
- * all in as few touches as you can, before the glow fades from the clearing.
+ * Threads in the Log (Foxfire Clearing, at night). A great fallen log lies in the clearing, its wood
+ * rotten and dark, and you're a thread of honey fungus growing through it. The wood you pass through
+ * glows: foxfire. You never stop growing; the arrows turn you (never straight back). Grow into the
+ * log's edge, a knot, or anyone's glow (your own too) and your thread stops. Damp patches send you on
+ * twice as fast for a few steps. The last thread still growing takes the round; every thread scores
+ * the wood it lit.
  *
- * Together: today's tangle comes from the day, so everyone solves the same one; tonight's best here
- * is the fewest touches (as a score: fewer touches, higher).
- * The haunting: when you light the last log, the glow spells out a shape on the floor for a moment.
+ * Played together: everyone in the clearing grows through the same log, the same rounds. The rounds
+ * run elsewhere (the server, or on this device in the arcade and the offline demo): this draws them,
+ * and turns your thread. When there aren't enough of you, wisps grow threads too.
+ *
+ * The haunting: once, a pale thread no one is growing creeps through the dark wood, stops just short
+ * of yours, and fades. It isn't in the log; nobody else sees it.
  */
-import { banded, clamp, glow, note, paint, px, seeded } from './kit.js'
+import { clamp, glow, note, paint, px, seeded } from './kit.js'
+import { COLS, DIRS, OPPOSITE, ROWS, createLocalLog } from './threads-sim.js'
 
 const W = 160
 const H = 120
-const FADE = 150
+const CELL = 4
+const BX = (W - COLS * CELL) / 2 // where the log's wood starts
+const BY = 22
+const cellX = (x) => BX + x * CELL
+const cellY = (y) => BY + y * CELL
+// each thread's glow: foxfire greens, a little different each
+const HUES = ['#8af0a8', '#b4f07a', '#6ae0c8', '#d8f08a', '#7ad0f0', '#a8f0d8', '#c8e070', '#90e890']
+const WISP = '#a8c8b8'
 
-function crosses(a, b) {
-  const d = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
-  const [p1, p2] = a.ends
-  const [p3, p4] = b.ends
-  return d(p1, p2, p3) * d(p1, p2, p4) < 0 && d(p3, p4, p1) * d(p3, p4, p2) < 0
-}
-
-/** Today's tangle: logs, which touch which, where it starts, and the fewest touches to light all. */
-export function tangleOf(day) {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    const r = seeded(day, 'foxfire', attempt)
-    const n = 9 + Math.floor(r() * 3)
-    const log = (x, y, a, len) => ({ x, y, a, len, ends: [[x - (Math.cos(a) * len) / 2, y - (Math.sin(a) * len) / 2], [x + (Math.cos(a) * len) / 2, y + (Math.sin(a) * len) / 2]] })
-    const logs = [log(W / 2, H / 2, r() * Math.PI, 40)]
-    while (logs.length < n) {
-      // each log falls across one already lying there
-      const on = logs[Math.floor(r() * logs.length)]
-      const u = 0.2 + r() * 0.6
-      const p = [on.ends[0][0] + (on.ends[1][0] - on.ends[0][0]) * u, on.ends[0][1] + (on.ends[1][1] - on.ends[0][1]) * u]
-      const a = on.a + 0.6 + r() * 1.9
-      const len = 30 + r() * 18
-      const shift = (r() - 0.5) * len * 0.5
-      const x = clamp(p[0] + Math.cos(a) * shift, 20, W - 20)
-      const y = clamp(p[1] + Math.sin(a) * shift, 20, H - 16)
-      logs.push(log(x, y, a, len))
-    }
-    const touching = logs.map((l, i) => logs.map((m, j) => (i !== j && crosses(l, m) ? j : -1)).filter((j) => j >= 0))
-    if (touching.some((t) => t.length === 0)) continue
-    // start from all lit, and undo a few touches
-    const lit = Array(n).fill(true)
-    const flip = (i) => [i, ...touching[i]].forEach((k) => (lit[k] = !lit[k]))
-    const presses = new Set()
-    while (presses.size < 4 + Math.floor(r() * 3)) presses.add(Math.floor(r() * n))
-    presses.forEach(flip)
-    if (lit.every(Boolean)) continue
-    // the fewest touches: try every set of logs (at most 2^11)
-    let par = Infinity
-    for (let mask = 0; mask < 1 << n; mask += 1) {
-      let bits = 0
-      for (let m = mask; m; m &= m - 1) bits += 1
-      if (bits >= par) continue
-      const state = lit.slice()
-      for (let i = 0; i < n; i += 1) if (mask & (1 << i)) [i, ...touching[i]].forEach((k) => (state[k] = !state[k]))
-      if (state.every(Boolean)) par = bits
-    }
-    if (par < 3) continue // too easy: lay another tangle
-    return { logs, touching, start: lit, par }
-  }
-  throw new Error('no tangle')
-}
-
-const distToLog = (l, x, y) => {
-  const [[ax, ay], [bx, by]] = l.ends
-  const t = clamp(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2), 0, 1)
-  return Math.hypot(ax + (bx - ax) * t - x, ay + (by - ay) * t - y)
-}
-
-function drawLog(g, l, color, w = 3) {
-  const steps = Math.ceil(l.len)
-  for (let k = 0; k <= steps; k += 1) {
-    const u = k / steps
-    const x = l.ends[0][0] + (l.ends[1][0] - l.ends[0][0]) * u
-    const y = l.ends[0][1] + (l.ends[1][1] - l.ends[0][1]) * u
-    px(g, x - 1, y - 1, color, w - 1, w - 1)
-  }
-}
-
-function backdrop() {
-  return paint(W, H, (x, y) => banded([[0, '#0c0e0a'], [1, '#14160e']], ((x * 3 + y * 5) % 13) / 13, x, y, { spread: 0.08 }))
+function woodCanvas(day) {
+  const r = seeded(day, 'foxfire-wood')
+  const grain = Array.from({ length: 6 }, () => r() * 6)
+  return paint(W, H, (x, y) => {
+    // the clearing's floor round the log, then the bark, then the rotten wood inside
+    if (y < BY - 5 || y > BY + ROWS * CELL + 4) return y < 14 ? [6, 8, 8] : [10, 14, 12]
+    if (x < BX - 3 || x > BX + COLS * CELL + 2) return [10, 14, 12]
+    const inside = x >= BX && x < BX + COLS * CELL && y >= BY && y < BY + ROWS * CELL
+    if (!inside) return (x + y * 3) % 5 === 0 ? [44, 32, 24] : [32, 24, 18] // bark
+    const lines = Math.sin(y * 0.55 + Math.sin(x * 0.07 + grain[0]) * 1.6 + grain[1])
+    return lines > 0.75 ? [34, 26, 22] : (x * 7 + y * 5) % 13 === 0 ? [26, 20, 18] : [20, 16, 14]
+  })
 }
 
 export const FOXFIRE = {
   id: 'foxfire',
-  title: 'Foxfire',
+  title: 'Threads in the Log',
   size: [W, H],
   controls: 'dirs',
-  help: 'Tap a log (or ← → to choose, Space to touch): it flips, with every log touching it · light them all, in few touches',
-  fieldNote: 'Foxfire is the glow of honey-fungus threads in rotting wood.',
-  sounds: ['leaf', 'night'],
+  help: 'Arrows turn your thread (or tap to the side of its tip) · don’t grow into an edge, a knot, or anyone’s glow · last one growing takes the round',
+  fieldNote: 'Foxfire is the glow of honey-fungus threads in rotting wood: a cold light, made the way a firefly makes its own.',
+  sounds: ['night', 'leaf'],
+  continuous: true, // rounds follow one another; leave when you like
+  scoredByServer: true,
 
-  create({ sound, finish, day = 'today' }) {
-    const back = backdrop()
-    const puzzle = tangleOf(day)
-    const order = puzzle.logs.map((l, i) => i).sort((a, b) => puzzle.logs[a].x - puzzle.logs[b].x)
-    let s
-    sound.loop('night', { volume: 0.25 })
+  /** net: {open(), close(), turn(dir), onState(fn), tick?(dt)}: the server's log, or one on this device. */
+  create({ sound, finish, net = null, day = 'today' }) {
+    const log = net ?? createLocalLog('me', { day })
+    const wood = woodCanvas(day)
+    let state = null
+    let clock = 0
+    let mine = null // the way you last turned, shown before the server confirms it: {dir, at}
+    let message = ''
+    let lastScore = 0
+    let stoppedAt = null
+    let haunt = null // the pale thread (yours alone)
+    let haunted = Math.random() >= 0.5 // (half the time, it never comes)
 
-    function reset() {
-      s = { t: 0, lit: puzzle.start.slice(), touches: 0, cursor: 0, flash: [], over: false, solved: false, shapeT: 0, message: '' }
-    }
-    reset()
-
-    function touch(i) {
-      for (const k of [i, ...puzzle.touching[i]]) s.lit[k] = !s.lit[k]
-      s.touches += 1
-      s.flash = [i, ...puzzle.touching[i]].map((k) => ({ k, t: 0.3 }))
-      sound.play('leaf', { volume: 0.2, rate: 1.2 })
-      sound.chime(note(s.lit.filter(Boolean).length), { volume: 0.04, duration: 0.4 })
-      if (s.lit.every(Boolean)) {
-        s.solved = true
-        s.message = s.touches <= puzzle.par ? `All alight, in ${s.touches}: as few as it can be done.` : `All alight, in ${s.touches} touches (it can be done in ${puzzle.par}).`
-        ;[0, 2, 4, 7].forEach((k, j) => sound.chime(note(k + 4), { volume: 0.05, delay: j * 0.12 }))
+    log.onState((s) => {
+      const was = state?.phase
+      state = s
+      for (const e of s.events || []) {
+        if (e.e === 'grow') sound.chime(note(e.round % 5, 392), { volume: 0.05, duration: 0.5 })
+        else if (e.e === 'damp' && e.who === s.you) sound.play('leaf', { volume: 0.2, rate: 1.8 })
+        else if (e.e === 'stop') {
+          if (e.who === s.you) {
+            stoppedAt = { x: e.x, y: e.y, t: clock }
+            message = `Your thread stopped, ${e.len} cells long.`
+          }
+          sound.play('leaf', { volume: e.who === s.you ? 0.35 : 0.1, rate: 0.7 })
+        } else if (e.e === 'over' && e.scores?.[s.you] != null) {
+          lastScore = e.scores[s.you]
+          const won = e.winner === s.you
+          message = won ? `Yours was the last thread growing: ${lastScore - 20} cells, and the round.` : `${e.winner ? 'Another thread grew on longer.' : 'Every thread stopped at once.'} Yours lit ${lastScore} cells.`
+          finish({ score: lastScore, keepsake: { cells: lastScore, won }, message })
+        }
       }
+      if (was !== 'countdown' && s.phase === 'countdown') {
+        mine = null
+        stoppedAt = null
+        message = ''
+      }
+    })
+    log.open()
+    sound.loop('night', { volume: 0.2 })
+
+    const me = () => state?.threads.find((t) => t.id === state.you) ?? null
+    const playing = () => state?.role === 'player' && me()?.alive && (state.phase === 'countdown' || state.phase === 'growing')
+
+    function turn(dir) {
+      const t = me()
+      if (!t || !playing()) return
+      const from = mine && clock - mine.at < 0.3 ? mine.dir : t.dir
+      if (dir === from || dir === OPPOSITE[from]) return
+      mine = { dir, at: clock }
+      log.turn(dir)
     }
 
-    function end() {
-      s.over = true
-      const left = Math.max(0, FADE - s.t)
-      const score = s.solved ? Math.max(100, 1000 - 60 * (s.touches - puzzle.par)) + Math.round(left) : 0
-      finish({ score, keepsake: { day, touches: s.solved ? s.touches : null, par: puzzle.par }, message: s.solved ? s.message : 'The glow faded before you lit them all.' })
+    /** The pale thread: through empty wood, toward yours, stopping a cell short. */
+    function startHaunt() {
+      const t = me()
+      if (!t) return
+      const far = [[0, 0], [COLS - 1, 0], [0, ROWS - 1], [COLS - 1, ROWS - 1]].sort((a, b) => Math.hypot(b[0] - t.x, b[1] - t.y) - Math.hypot(a[0] - t.x, a[1] - t.y))[0]
+      haunt = { cells: [far], t: 0, done: false, fade: 0 }
+    }
+
+    function growHaunt(dt) {
+      const h = haunt
+      if (!h) return
+      if (h.done) {
+        h.fade += dt
+        if (h.fade > 2.5) haunt = null
+        return
+      }
+      h.t += dt
+      if (h.t < 0.32) return
+      h.t = 0
+      const t = me()
+      const [x, y] = h.cells[h.cells.length - 1]
+      const options = Object.values(DIRS)
+        .map(([dx, dy]) => [x + dx, y + dy])
+        .filter(([nx, ny]) => nx >= 0 && ny >= 0 && nx < COLS && ny < ROWS && state.grid[ny * COLS + nx] === '.' && !h.cells.some(([cx, cy]) => cx === nx && cy === ny))
+      if (!options.length || !t) return void (h.done = true)
+      options.sort((a, b) => Math.hypot(a[0] - t.x, a[1] - t.y) - Math.hypot(b[0] - t.x, b[1] - t.y))
+      const next = options[0]
+      // it stops just short of yours
+      const nearYours = Object.values(DIRS).some(([dx, dy]) => state.grid[(next[1] + dy) * COLS + next[0] + dx] === String(t.i))
+      h.cells.push(next)
+      if (nearYours || h.cells.length > 40) h.done = true
     }
 
     return {
       update(dt, input) {
-        if (s.over) return
-        if (s.solved) {
-          // the haunting: the glow spells out a shape on the floor, then it's done
-          if ((s.shapeT += dt) > 2.2) end()
-          return
+        clock += dt
+        log.tick?.(dt)
+        for (const d of ['up', 'down', 'left', 'right']) if (input.taps.has(d)) turn(d)
+        const tap = input.pressed && input.pointer && !input.taps.has('button') ? input.pointer : null
+        const t = me()
+        if (tap && t) {
+          // a tap to the side of the tip turns that way
+          const dx = tap.x - (cellX(t.x) + 2)
+          const dy = tap.y - (cellY(t.y) + 2)
+          turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : dy > 0 ? 'down' : 'up')
         }
-        s.t += dt
-        if (s.t > FADE) return end()
-        if (input.taps.has('left') || input.taps.has('up')) s.cursor = (s.cursor + order.length - 1) % order.length
-        if (input.taps.has('right') || input.taps.has('down')) s.cursor = (s.cursor + 1) % order.length
-        if (input.pressed) {
-          let i = order[s.cursor]
-          if (input.pointer && !input.taps.has('button')) {
-            let best = null
-            puzzle.logs.forEach((l, k) => {
-              const d = distToLog(l, input.pointer.x, input.pointer.y)
-              if (d < 6 && (!best || d < best.d)) best = { k, d }
-            })
-            if (!best) return
-            i = best.k
-            s.cursor = order.indexOf(i)
-          }
-          touch(i)
+        if (!haunted && state?.phase === 'growing' && t?.alive && t.len > 30 && Math.random() < dt / 20) {
+          haunted = true
+          startHaunt()
         }
-        s.flash = s.flash.filter((f) => (f.t -= dt) > 0)
+        if (haunt && state) growHaunt(dt)
       },
 
       draw(g, time) {
-        g.drawImage(back, 0, 0)
-        const fade = clamp(1 - s.t / FADE, 0.25, 1)
-        puzzle.logs.forEach((l, i) => {
-          const lit = s.lit[i]
-          drawLog(g, l, lit ? '#3a4a2a' : '#2a2018', 4)
-          if (lit) {
-            const pulse = 0.85 + Math.sin(time * 2 + i) * 0.1
-            drawLog(g, l, `rgba(150,255,140,${(0.55 * fade * pulse).toFixed(2)})`, 3)
-            glow(g, l.x, l.y, 10, [120, 255, 120], 0.15 * fade)
+        g.drawImage(wood, 0, 0)
+        if (!state) return
+        const grid = state.grid
+        const byIndex = new Map(state.threads.map((t) => [t.i, t]))
+        const you = me()
+        // the glowing wood lights the rot around it a little (a soft halo, under everything)
+        for (let y = 0; y < ROWS; y += 1) {
+          for (let x = 0; x < COLS; x += 1) {
+            const c = grid[y * COLS + x]
+            if (c < '0' || c > '9') continue
+            const t = byIndex.get(Number(c))
+            g.fillStyle = t && !t.wisp ? 'rgba(120,240,160,0.10)' : 'rgba(170,200,190,0.07)'
+            g.fillRect(cellX(x) - 2, cellY(y) - 2, CELL + 4, CELL + 4)
           }
-          if (s.flash.some((f) => f.k === i)) drawLog(g, l, 'rgba(255,255,220,0.5)', 3)
+        }
+        // the log: knots, damp patches, and the glowing wood
+        for (let y = 0; y < ROWS; y += 1) {
+          for (let x = 0; x < COLS; x += 1) {
+            const c = grid[y * COLS + x]
+            const X = cellX(x)
+            const Y = cellY(y)
+            if (c === 'k') {
+              px(g, X, Y, '#3a2c20', CELL, CELL)
+              px(g, X + 1, Y + 1, '#120c08', 2, 2)
+            } else if (c === 'd') {
+              px(g, X, Y, '#16202a', CELL, CELL)
+              if (Math.floor(time * 2 + x + y) % 3 === 0) px(g, X + 1, Y + 1, '#4a6a7a')
+            } else if (c >= '0' && c <= '9') {
+              const t = byIndex.get(Number(c))
+              const hue = !t || t.wisp ? WISP : HUES[t.i % HUES.length]
+              const yours = t && you && t.id === you.id
+              const dim = t && !t.alive ? 0.45 : 0.75
+              g.globalAlpha = yours ? 1 : dim
+              px(g, X, Y, hue, CELL, CELL)
+              px(g, X + 1, Y + 1, '#f4fff0', 1, 1)
+              g.globalAlpha = 1
+            }
+          }
+        }
+        // the growing tips
+        for (const t of state.threads) {
+          if (!t.alive) continue
+          const hue = t.wisp ? WISP : HUES[t.i % HUES.length]
+          const yours = you && t.id === you.id
+          glow(g, cellX(t.x) + 2, cellY(t.y) + 2, yours ? 7 : 5, yours ? [190, 255, 200] : [150, 220, 180], yours ? 0.55 : 0.3)
+          px(g, cellX(t.x), cellY(t.y), yours ? '#ffffff' : hue, CELL, CELL)
+          if (yours && playing()) {
+            // which way you're turning
+            const d = mine && clock - mine.at < 0.3 ? mine.dir : t.dir
+            const [dx, dy] = DIRS[d]
+            px(g, cellX(t.x) + 1 + dx * 4, cellY(t.y) + 1 + dy * 4, 'rgba(255,255,255,0.6)', 2, 2)
+          }
+        }
+        if (stoppedAt && clock - stoppedAt.t < 1) px(g, cellX(stoppedAt.x), cellY(stoppedAt.y), `rgba(255,220,200,${(1 - (clock - stoppedAt.t)).toFixed(2)})`, CELL, CELL)
+        // the pale thread
+        if (haunt) {
+          const a = haunt.done ? clamp(1 - haunt.fade / 2.5, 0, 1) * 0.5 : 0.5
+          for (const [x, y] of haunt.cells) px(g, cellX(x) + 1, cellY(y) + 1, `rgba(226,230,240,${a.toFixed(2)})`, 2, 2)
+        }
+        // the countdown, and who's growing
+        if (state.phase === 'countdown') {
+          const n = Math.max(1, Math.ceil(state.timer))
+          for (let k = 0; k < n; k += 1) px(g, W / 2 - 6 + k * 5, 6, '#8af0a8', 3, 3)
+        }
+        state.threads.forEach((t, k) => {
+          const hue = t.wisp ? WISP : HUES[t.i % HUES.length]
+          px(g, 4 + k * 6, 6, t.alive ? hue : '#2a3028', 4, 4)
+          if (you && t.id === you.id) px(g, 4 + k * 6, 11, '#ffffff', 4, 1)
         })
-        const cur = puzzle.logs[order[s.cursor]]
-        if (!s.solved) {
-          px(g, cur.x - 1, cur.y - 7, '#e8e0c0', 3, 1)
-          px(g, cur.x, cur.y - 6, '#e8e0c0', 1, 2)
-        }
-        if (s.solved) {
-          // a fox, drawn in glow on the clearing floor
-          g.globalAlpha = Math.min(1, s.shapeT) * 0.7
-          const pts = [[60, 80], [66, 74], [74, 72], [86, 72], [94, 68], [98, 62], [102, 66], [100, 72], [104, 76], [96, 80], [88, 82], [72, 84], [62, 86], [54, 84], [48, 80]]
-          for (let k = 0; k < pts.length - 1; k += 1) {
-            const [ax, ay] = pts[k]
-            const [bx, by] = pts[k + 1]
-            for (let u = 0; u <= 1; u += 0.1) px(g, ax + (bx - ax) * u, ay + (by - ay) * u, '#b0ffa0')
-          }
-          g.globalAlpha = 1
-        }
-        px(g, 4, 4, '#1a2014', 40, 2)
-        px(g, 4, 4, '#90e080', Math.round(40 * (1 - s.t / FADE)), 2)
       },
 
-      status: () => ({ score: s.touches, over: s.over, message: s.solved ? s.message : `${s.touches} touches · ${s.lit.filter(Boolean).length} of ${s.lit.length} alight` }),
-      restart: reset,
+      status: () => {
+        const t = me()
+        let text
+        if (!state) text = 'Coming to the log…'
+        else if (state.role === 'watcher') text = 'Watching: you’ll grow in the next round.'
+        else if (state.phase === 'countdown') text = `The log stirs in ${Math.max(1, Math.ceil(state.timer))}…`
+        else if (state.phase === 'over') text = message || 'Another round in a moment.'
+        else if (t && !t.alive) text = `${message} ${state.threads.filter((o) => o.alive).length} still growing.`
+        else text = `${t?.len ?? 0} cells lit · ${state.threads.filter((o) => o.alive).length} threads growing`
+        return { score: t?.len ?? lastScore, over: false, message: text }
+      },
+      restart() {},
       get debug() {
-        return { ...s, par: puzzle.par }
+        return { state, mine, haunt }
       },
       dispose() {
+        log.close()
         sound.stopLoop('night')
       },
     }
   },
 
-  /** The keepsake: today's tangle, and how few touches you took. */
-  drawKeepsake(g, { day = 'today', touches = null, par = 0 }, w, h) {
-    const { logs } = tangleOf(day)
-    g.save?.()
-    g.scale?.(w / W, h / H)
-    for (const l of logs) drawLog(g, l, '#5a8a4a', 3)
-    g.restore?.()
-    g.fillStyle = '#3a2414'
-    g.font = '8px Georgia, serif'
-    g.fillText(touches == null ? '—' : `${touches} (${par})`, 3, h - 3)
+  /** The keepsake: a log, with a thread of foxfire along it as long as your best (and a mark if it won). */
+  drawKeepsake(g, { cells = null, won = false, touches = null }, w, h) {
+    g.fillStyle = '#2a2018'
+    g.fillRect(4, h / 2 - 8, w - 8, 16)
+    g.fillStyle = '#140e0a'
+    g.fillRect(6, h / 2 - 6, w - 12, 12)
+    const n = cells ?? Math.max(1, 30 - (touches ?? 20))
+    g.fillStyle = '#8af0a8'
+    let x = 8
+    let y = h / 2
+    for (let k = 0; k < Math.min(n, 120); k += 1) {
+      g.fillRect(x, y, 1, 1)
+      x += 1
+      if (x > w - 9) {
+        x = 8
+        y += 2
+      }
+      if (k % 9 === 4) y += k % 18 === 4 ? -2 : 2
+      y = Math.max(h / 2 - 5, Math.min(h / 2 + 5, y))
+    }
+    if (won) {
+      g.fillStyle = '#ffffff'
+      g.fillRect(w - 10, h / 2 - 3, 2, 2)
+    }
   },
 }

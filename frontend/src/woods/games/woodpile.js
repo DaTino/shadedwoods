@@ -30,8 +30,9 @@ const PIECES = [
 ]
 const SCORES = [0, 40, 100, 300, 600]
 
-const rotate = (cells) => {
-  const turned = cells.map(([x, y]) => [-y, x])
+/** Turn a piece a quarter: dir 1 one way (clockwise), -1 the other. */
+const rotate = (cells, dir = 1) => {
+  const turned = cells.map(([x, y]) => (dir > 0 ? [-y, x] : [y, -x]))
   const minX = Math.min(...turned.map((c) => c[0]))
   const minY = Math.min(...turned.map((c) => c[1]))
   return turned.map(([x, y]) => [x - minX, y - minY])
@@ -114,7 +115,7 @@ export const WOODPILE = {
   title: 'The Woodpile',
   size: [W, H],
   controls: 'dirs',
-  help: '← → to move · ↑ to turn · ↓ to drop faster · Space to drop · or tap: sides move, the log turns, below drops',
+  help: '← → to move · ↑ ↓ to turn one way or the other · hold Space to drop faster · or tap: beside it moves, on it turns, hold below to drop faster',
   fieldNote: 'Firewood needs a summer’s drying before it burns well.',
   sounds: ['fire', 'knock', 'burn'],
 
@@ -186,8 +187,8 @@ export const WOODPILE = {
       }
     }
 
-    function turn() {
-      const cells = rotate(s.piece.cells)
+    function turn(dir = 1) {
+      const cells = rotate(s.piece.cells, dir)
       for (const kick of [0, -1, 1, -2, 2]) {
         if (fits(cells, s.piece.x + kick, s.piece.y)) {
           s.piece.cells = cells
@@ -231,16 +232,6 @@ export const WOODPILE = {
       spawn()
     }
 
-    function drop() {
-      let d = 0
-      while (fits(s.piece.cells, s.piece.x, s.piece.y + 1)) {
-        s.piece.y += 1
-        d += 1
-      }
-      s.score += d
-      settle()
-    }
-
     function end() {
       s.over = true
       s.piece = null
@@ -253,7 +244,7 @@ export const WOODPILE = {
     return {
       update(dt, input) {
         if (s.over) return
-        const tap = input.pressed && input.pointer
+        const tap = input.pressed && input.pointer && !input.taps.has('button') ? input.pointer : null // (Space isn't a tap where the mouse is)
         if (!s.started) {
           if (tap || input.taps.size || input.left || input.right) s.started = true
           else return
@@ -273,28 +264,28 @@ export const WOODPILE = {
             move(input.left ? -1 : 1)
           }
         } else s.das = 0
-        if (input.taps.has('up')) turn()
-        if (tap) {
+        if (input.taps.has('up')) turn(1)
+        if (input.taps.has('down')) turn(-1)
+        const below = (p) => p && (p.y - BY) / CELL > ROWS - 2
+        if (tap && !below(tap)) {
           const cx = (tap.x - BX) / CELL
-          const cy = (tap.y - BY) / CELL
           const left = s.piece.x
           const right = s.piece.x + Math.max(...s.piece.cells.map((c) => c[0])) + 1
-          if (cy > ROWS - 2 && cx >= 0 && cx < COLS) drop()
-          else if (cx < left) move(-1)
+          if (cx < left) move(-1)
           else if (cx >= right) move(1)
-          else turn()
-          if (!s.piece) return
+          else turn(1)
         }
-        if (input.taps.has('button')) return drop()
+        // hold Space (or hold a finger below the pile) to drop faster; nothing drops all at once
+        const fast = input.space || (input.touching && below(input.pointer))
         s.fallT += dt
-        const every = input.down ? 0.04 : interval()
+        const every = fast ? 0.04 : interval()
         if (fits(s.piece.cells, s.piece.x, s.piece.y + 1)) {
           s.lock = 0
           while (s.fallT >= every) {
             s.fallT -= every
             if (!fits(s.piece.cells, s.piece.x, s.piece.y + 1)) break
             s.piece.y += 1
-            if (input.down) s.score += 1
+            if (fast) s.score += 1
           }
         } else {
           s.fallT = 0
@@ -323,10 +314,6 @@ export const WOODPILE = {
         }
         if (s.piece) {
           const { cells, x, y } = s.piece
-          // where it would land
-          let gy = y
-          while (fits(cells, x, gy + 1)) gy += 1
-          for (const [cx, cy] of cells) px(g, BX + (x + cx) * CELL, BY + (gy + cy) * CELL + CELL - 1, 'rgba(255,220,170,0.25)', CELL, 1)
           const has = (a, b) => cells.some((c) => c[0] === a && c[1] === b)
           for (const [cx, cy] of cells) {
             if (y + cy < 0) continue

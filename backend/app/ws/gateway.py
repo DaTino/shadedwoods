@@ -157,7 +157,7 @@ async def websocket_endpoint(websocket: WebSocket):
                 elif isinstance(msg, WsGreet):
                     await road.handle_greet(connection_id, msg.phrase, msg.room_id, websocket)
                 elif isinstance(msg, WsGame):
-                    await games.handle(connection_id, msg.game, msg.action, msg.angle, websocket)
+                    await games.handle(connection_id, msg.game, msg.action, msg.angle, websocket, msg.dir)
                 elif isinstance(msg, WsMove):
                     await handle_move(connection_id, msg.to_room_id, websocket)
                 elif isinstance(msg, WsSay):
